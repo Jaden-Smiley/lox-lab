@@ -1,0 +1,417 @@
+"""LOX Lab mission control (Streamlit user interface).
+
+Run:  streamlit run app.py
+
+This file only handles the interface. Physics lives in loxlab/devices.py and
+loxlab/plant.py, and game rules live in loxlab/game.py.
+"""
+
+import time
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+import streamlit.components.v1 as components
+
+from loxlab import diagram, game
+from loxlab.plant import Plant, Config, Controls
+
+st.set_page_config(page_title="LOX Lab", page_icon="🚀", layout="wide")
+
+COL = dict(lox="#38bdf8", rkt="#2563eb", rp1="#f59e0b", comp="#a78bfa",
+           sep="#34d399", liq="#38bdf8", pump="#f59e0b", ok="#34d399",
+           warn="#f59e0b", err="#ef4444", grid="#1f2b3d", text="#c8d3e3")
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap');
+.stApp { background:#070b12; }
+h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
+  font-family:'JetBrains Mono', ui-monospace, monospace !important; letter-spacing:.03em; }
+[data-testid="stMetricValue"] { font-size:1.35rem; color:#e2e8f0; }
+[data-testid="stMetricLabel"] { color:#6b7a90; text-transform:uppercase; font-size:.72rem; }
+[data-testid="stMetric"] { background:#0d1522; border:1px solid #1f2b3d; border-radius:8px; padding:10px 14px; }
+.clock { font-family:'JetBrains Mono',monospace; font-size:2rem; color:#38bdf8; text-align:right; }
+.chip { display:inline-block; font-family:'JetBrains Mono',monospace; font-size:.75rem;
+        padding:3px 10px; border-radius:999px; border:1px solid; margin-right:6px; }
+.panel-title { font-family:'JetBrains Mono',monospace; color:#6b7a90; font-size:.78rem;
+               letter-spacing:.12em; margin:2px 0 6px 0; }
+.obj { font-family:'JetBrains Mono',monospace; font-size:.85rem; margin:2px 0; }
+</style>""", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Session state
+# ---------------------------------------------------------------------------
+def new_plant():
+    st.session_state.plant = Plant(Config(), Controls(plant_on=False))
+    st.session_state.running = False
+    st.session_state.result = None       # mission outcome dict
+    st.session_state.scrub = None
+
+
+if "plant" not in st.session_state:
+    new_plant()
+    st.session_state.mode = "Mission Mode"
+    st.session_state.mission = game.MISSIONS[0].key
+
+plant: Plant = st.session_state.plant
+
+
+def fmt_clock(t):
+    h, rem = divmod(int(t), 3600)
+    m, s = divmod(rem, 60)
+    return f"T+ {h:02d}:{m:02d}:{s:02d}"
+
+
+# ---------------------------------------------------------------------------
+# Sidebar: main menu
+# ---------------------------------------------------------------------------
+with st.sidebar:
+    st.markdown("### 🚀 LOX LAB")
+    st.caption("Falcon 9 propellant plant · AME 310 virtual thermo lab")
+    mode = st.radio("MAIN MENU", ["Mission Mode", "Free Play", "Comparison Mode"],
+                    key="mode_radio",
+                    index=["Mission Mode", "Free Play", "Comparison Mode"].index(st.session_state.mode))
+    if mode != st.session_state.mode:
+        st.session_state.mode = mode
+        new_plant()
+        st.rerun()
+
+    if mode == "Mission Mode":
+        titles = {m.title: m.key for m in game.MISSIONS}
+        cur = game.MISSION_BY_KEY[st.session_state.mission].title
+        pick = st.selectbox("MISSION", list(titles), index=list(titles).index(cur))
+        if titles[pick] != st.session_state.mission:
+            st.session_state.mission = titles[pick]
+            new_plant()
+            st.rerun()
+
+    if mode != "Comparison Mode":
+        st.markdown("---")
+        st.markdown('<div class="panel-title">SIM CLOCK</div>', unsafe_allow_html=True)
+        speed = st.select_slider("Time warp (sim time per tick)",
+                                 options=["1 min", "5 min", "15 min", "30 min", "1 h"],
+                                 value="5 min")
+        warp = {"1 min": 60, "5 min": 300, "15 min": 900, "30 min": 1800, "1 h": 3600}[speed]
+        c1, c2 = st.columns(2)
+        finished = st.session_state.result is not None
+        if c1.button("⏸ PAUSE" if st.session_state.running else "▶ RUN",
+                     use_container_width=True, disabled=finished):
+            st.session_state.running = not st.session_state.running
+            st.rerun()
+        if c2.button("⟲ RESET", use_container_width=True):
+            new_plant()
+            st.rerun()
+        if st.button("⏭ Step one tick", use_container_width=True,
+                     disabled=st.session_state.running or finished):
+            plant.step(warp)
+            st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Comparison mode
+# ---------------------------------------------------------------------------
+def case_controls(label, defaults, key):
+    st.markdown(f'<div class="panel-title">{label}</div>', unsafe_allow_html=True)
+    d = {}
+    d["air_mdot"] = st.slider("Air flow (kg/s)", 1.0, 10.0, defaults["air_mdot"], 0.5, key=key + "m")
+    d["pressure_ratio"] = st.slider("Pressure ratio", 2.0, 14.0, defaults["pressure_ratio"], 0.1, key=key + "p")
+    d["n_stages"] = st.slider("Compressor stages", 1, 4, defaults["n_stages"], key=key + "n")
+    d["intercool"] = st.checkbox("Intercooling", defaults["intercool"], key=key + "i")
+    d["recovery"] = st.slider("O₂ recovery", 0.4, 0.95, defaults["recovery"], 0.05, key=key + "r")
+    d["eta_compressor"] = st.slider("Compressor η_s", 0.6, 0.95, defaults["eta_compressor"], 0.01, key=key + "e")
+    d["eta_separator"] = st.slider("Separator η_II", 0.1, 0.6, defaults["eta_separator"], 0.01, key=key + "s")
+    d["liquefier_fom"] = st.slider("Liquefier FOM", 0.15, 0.6, defaults["liquefier_fom"], 0.01, key=key + "f")
+    return d
+
+
+if st.session_state.mode == "Comparison Mode":
+    st.markdown("## COMPARISON MODE")
+    st.caption("Each case produces enough LOX for a full Falcon 9 load (plus 3% margin), "
+               "then pumps it aboard with the plant shut down. Same pad, same tanks.")
+    base = dict(air_mdot=5.0, pressure_ratio=6.0, n_stages=2, intercool=True,
+                                  recovery=0.8, eta_compressor=0.85, eta_separator=0.30,
+                                  liquefier_fom=0.35)
+    alt = dict(base, pressure_ratio=10.5, n_stages=3, recovery=0.95, air_mdot=8.0)
+    ca, cb = st.columns(2)
+    with ca:
+        A = case_controls("CASE A", base, "A")
+    with cb:
+        B = case_controls("CASE B", alt, "B")
+    if st.button("▶ RUN COMPARISON", type="primary"):
+        with st.spinner("Simulating both cases..."):
+            st.session_state.cmp = [game.run_scenario(A), game.run_scenario(B)]
+    if st.session_state.get("cmp"):
+        (pa, ma), (pb, mb) = st.session_state.cmp
+        rows = [
+            ("Time to make the load (h)", ma["time_to_fill_h"], mb["time_to_fill_h"], "{:.2f}"),
+            ("Rocket LOX loaded (kg)", ma["rocket_lox"], mb["rocket_lox"], "{:,.0f}"),
+            ("LOX purity (mol O₂)", ma["purity"], mb["purity"], "{:.2%}"),
+            ("Total energy (MWh)", ma["energy_mwh"], mb["energy_mwh"], "{:.2f}"),
+            ("Specific energy (kWh/kg loaded)", ma["specific_energy_kwh"], mb["specific_energy_kwh"], "{:.3f}"),
+            ("Pad 2nd-law efficiency", ma["pad_efficiency"], mb["pad_efficiency"], "{:.1%}"),
+            ("Boil-off loss", ma["boiloff_fraction"], mb["boiloff_fraction"], "{:.2%}"),
+            ("Mass conservation error", ma["mass_closure"], mb["mass_closure"], "{:.1e}"),
+            ("Energy conservation error", ma["energy_closure"], mb["energy_closure"], "{:.1e}"),
+        ]
+        df = pd.DataFrame([(r[0], r[3].format(r[1]), r[3].format(r[2])) for r in rows],
+                          columns=["Metric", "Case A", "Case B"])
+        st.dataframe(df, hide_index=True, use_container_width=True)
+        if not ma["purity"] >= game.ROCKET_GRADE or not mb["purity"] >= game.ROCKET_GRADE:
+            st.warning("A case below 99.5% purity would be scrubbed in Mission 04.")
+
+        g1, g2 = st.columns(2)
+        fig = go.Figure()
+        for (p, name, col) in ((pa, "A", COL["comp"]), (pb, "B", COL["lox"])):
+            t, m = p.series("store_O2")
+            _, n = p.series("store_N2")
+            fig.add_scatter(x=t / 3600, y=(m + n) / 1000, name=f"Case {name} storage", line=dict(color=col))
+            _, r1 = p.series("rkt_O2"); _, r2 = p.series("rkt_N2")
+            fig.add_scatter(x=t / 3600, y=(r1 + r2) / 1000, name=f"Case {name} rocket",
+                            line=dict(color=col, dash="dot"))
+        fig.update_layout(title="LOX inventory", xaxis_title="Time (h)", yaxis_title="Mass (t)")
+
+        def style(f, h=340):
+            f.update_layout(template="plotly_dark", paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
+                            height=h, margin=dict(l=50, r=20, t=40, b=40),
+                            font=dict(family="JetBrains Mono, monospace", size=11),
+                            legend=dict(orientation="h", y=-0.25))
+            f.update_xaxes(gridcolor=COL["grid"]); f.update_yaxes(gridcolor=COL["grid"])
+            return f
+        g1.plotly_chart(style(fig), use_container_width=True)
+
+        bar = go.Figure()
+        for key, lab, col in (("E_comp", "Compressor", COL["comp"]), ("E_sep", "Separator", COL["sep"]),
+                              ("E_liq", "Liquefier", COL["liq"]), ("E_pump_lox", "Pumps", COL["pump"])):
+            vals = []
+            for p in (pa, pb):
+                s = p.state()
+                v = s[key] + (s["E_pump_rp1"] if key == "E_pump_lox" else 0)
+                vals.append(v / 3.6e9)
+            bar.add_bar(x=["Case A", "Case B"], y=vals, name=lab, marker_color=col)
+        bar.update_layout(barmode="stack", title="Where the energy went", yaxis_title="MWh")
+        g2.plotly_chart(style(bar), use_container_width=True)
+    st.stop()
+
+
+# ---------------------------------------------------------------------------
+# Mission / Free Play: controls
+# ---------------------------------------------------------------------------
+mission = game.MISSION_BY_KEY[st.session_state.mission] if st.session_state.mode == "Mission Mode" else None
+locked = mission is not None    # device efficiencies are fixed hardware in missions
+finished = st.session_state.result is not None
+
+# Header
+h1, h2 = st.columns([3, 1])
+with h1:
+    st.markdown("## LOX LAB · PAD 1 PROPELLANT CONTROL")
+    sub = mission.title if mission else "FREE PLAY"
+    st.markdown(f'<span class="mono" style="color:#6b7a90">{sub}</span>', unsafe_allow_html=True)
+with h2:
+    st.markdown(f'<div class="clock">{fmt_clock(plant.t)}</div>', unsafe_allow_html=True)
+    if mission:
+        left = mission.time_limit_h * 3600 - plant.t
+        col = COL["ok"] if left > 3600 else COL["warn"] if left > 0 else COL["err"]
+        st.markdown(f'<div style="text-align:right"><span class="chip" style="color:{col};border-color:{col}">'
+                    f'LIMIT T+{mission.time_limit_h:.0f}:00:00</span></div>', unsafe_allow_html=True)
+
+warns = game.warnings(plant, purity_matters=(mission is None or
+                                            mission.key in ("rocket_grade", "launch_window")))
+components.html(diagram.render(plant, warns), height=420)
+
+state = plant.state()
+f = state["flows"]
+m = st.columns(6)
+m[0].metric("Storage LOX", f"{max(state['store_total'], 0):,.0f} kg")
+m[1].metric("Rocket LOX", f"{state['rkt_lox_total']:,.0f} kg",
+            f"-{f['boil_rocket']:.2f} kg/s boil-off" if f["boil_rocket"] > 0 else None,
+            delta_color="normal", delta_arrow="off")
+m[2].metric("Rocket RP-1", f"{state['rkt_RP1']:,.0f} kg")
+m[3].metric("Power draw", f"{f['power_total']/1e3:,.0f} kW")
+m[4].metric("Energy used", f"{state['E_total']/3.6e9:.2f} MWh")
+pur = state["store_purity"] if state["store_total"] > 1 else state["product_purity"]
+m[5].metric("O₂ purity", "—" if np.isnan(pur) else f"{pur:.2%}",
+            None if np.isnan(pur) else ("rocket grade" if pur >= game.ROCKET_GRADE else "below spec"),
+            delta_color="normal" if (not np.isnan(pur) and pur >= game.ROCKET_GRADE) else "inverse",
+            delta_arrow="off")
+
+left, right = st.columns([1, 1.6])
+
+with left:
+    c = plant.controls
+    st.markdown('<div class="panel-title">PLANT CONTROLS</div>', unsafe_allow_html=True)
+    new = {}
+    t1, t2, t3 = st.columns(3)
+    new["plant_on"] = t1.toggle("Plant", c.plant_on, disabled=finished)
+    new["lox_pump_on"] = t2.toggle("LOX pump", c.lox_pump_on, disabled=finished)
+    new["rp1_pump_on"] = t3.toggle("RP-1 pump", c.rp1_pump_on, disabled=finished)
+    with st.expander("Compressor", expanded=True):
+        new["air_mdot"] = st.slider("Air flow (kg/s)", 1.0, 10.0, float(c.air_mdot), 0.5, disabled=finished)
+        new["pressure_ratio"] = st.slider("Pressure ratio", 2.0, 14.0, float(c.pressure_ratio), 0.1, disabled=finished)
+        cc1, cc2 = st.columns(2)
+        new["n_stages"] = cc1.number_input("Stages", 1, 4, int(c.n_stages), disabled=finished)
+        new["intercool"] = cc2.checkbox("Intercooling", c.intercool, disabled=finished)
+    with st.expander("Separator & liquefier", expanded=True):
+        new["recovery"] = st.slider("O₂ recovery", 0.4, 0.95, float(c.recovery), 0.05, disabled=finished)
+        if locked:
+            st.caption(f"Hardware (fixed in missions): compressor η_s {c.eta_compressor:.2f} · "
+                       f"separator η_II {c.eta_separator:.2f} · liquefier FOM {c.liquefier_fom:.2f}")
+        else:
+            new["eta_compressor"] = st.slider("Compressor η_s", 0.6, 0.95, float(c.eta_compressor), 0.01)
+            new["eta_separator"] = st.slider("Separator η_II", 0.1, 0.6, float(c.eta_separator), 0.01)
+            new["liquefier_fom"] = st.slider("Liquefier FOM", 0.15, 0.6, float(c.liquefier_fom), 0.01)
+    with st.expander("Ground support pumps"):
+        new["lox_pump_mdot"] = st.slider("LOX pump (kg/s)", 5.0, 40.0, float(c.lox_pump_mdot), 1.0, disabled=finished)
+        new["rp1_pump_mdot"] = st.slider("RP-1 pump (kg/s)", 2.0, 20.0, float(c.rp1_pump_mdot), 1.0, disabled=finished)
+    changed = {k: v for k, v in new.items() if getattr(c, k) != v}
+    if changed:
+        plant.set_controls(**changed)
+        st.rerun()
+
+with right:
+    tabs = st.tabs(["TANKS", "POWER", "ENERGY", "PURITY"])
+    t = np.array(plant.history["t"]) / 3600
+    Y = np.array(plant.history["y"])
+    from loxlab.plant import IDX
+    step = max(1, len(t) // 1500)
+    t, Y = t[::step], Y[::step]
+
+    def style(fig):
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
+                          height=330, margin=dict(l=50, r=20, t=20, b=40),
+                          font=dict(family="JetBrains Mono, monospace", size=11),
+                          legend=dict(orientation="h", y=-0.22), xaxis_title="Mission time (h)")
+        fig.update_xaxes(gridcolor=COL["grid"]); fig.update_yaxes(gridcolor=COL["grid"])
+        return fig
+
+    with tabs[0]:
+        fig = go.Figure()
+        fig.add_scatter(x=t, y=(Y[:, IDX["store_O2"]] + Y[:, IDX["store_N2"]]) / 1000,
+                        name="Storage LOX", line=dict(color=COL["lox"]))
+        fig.add_scatter(x=t, y=(Y[:, IDX["rkt_O2"]] + Y[:, IDX["rkt_N2"]]) / 1000,
+                        name="Rocket LOX", line=dict(color=COL["rkt"]))
+        fig.add_scatter(x=t, y=Y[:, IDX["rkt_RP1"]] / 1000, name="Rocket RP-1",
+                        line=dict(color=COL["rp1"]))
+        fig.update_yaxes(title="Mass (t)")
+        st.plotly_chart(style(fig), use_container_width=True)
+    with tabs[1]:
+        log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]
+        fig = go.Figure()
+        fig.add_scatter(x=[r["t"] / 3600 for r in log], y=[r["power_total"] / 1e3 for r in log],
+                        name="Total power", line=dict(color=COL["comp"], shape="hv"))
+        fig.add_scatter(x=[r["t"] / 3600 for r in log], y=[r["production"] * 3600 / 1000 for r in log],
+                        name="LOX production (t/h)", yaxis="y2", line=dict(color=COL["lox"], shape="hv"))
+        fig.update_layout(yaxis=dict(title="Power (kW)"),
+                          yaxis2=dict(title="Production (t/h)", overlaying="y", side="right", showgrid=False))
+        st.plotly_chart(style(fig), use_container_width=True)
+    with tabs[2]:
+        fig = go.Figure()
+        for key, lab, col in (("E_comp", "Compressor", COL["comp"]), ("E_sep", "Separator", COL["sep"]),
+                              ("E_liq", "Liquefier", COL["liq"])):
+            fig.add_scatter(x=t, y=Y[:, IDX[key]] / 3.6e9, name=lab, stackgroup="e",
+                            line=dict(color=col, width=0.5))
+        fig.add_scatter(x=t, y=(Y[:, IDX["E_pump_lox"]] + Y[:, IDX["E_pump_rp1"]]) / 3.6e9,
+                        name="Pumps", stackgroup="e", line=dict(color=COL["pump"], width=0.5))
+        fig.update_yaxes(title="Cumulative work (MWh)")
+        st.plotly_chart(style(fig), use_container_width=True)
+    with tabs[3]:
+        from loxlab.plant import mole_purity
+        sp = [mole_purity(a, b) for a, b in zip(Y[:, IDX["store_O2"]], Y[:, IDX["store_N2"]])]
+        rp = [mole_purity(a, b) for a, b in zip(Y[:, IDX["rkt_O2"]], Y[:, IDX["rkt_N2"]])]
+        fig = go.Figure()
+        fig.add_scatter(x=t, y=np.array(sp) * 100, name="Storage", line=dict(color=COL["lox"]))
+        fig.add_scatter(x=t, y=np.array(rp) * 100, name="Rocket", line=dict(color=COL["rkt"]))
+        fig.add_hline(y=99.5, line=dict(color=COL["warn"], dash="dash"),
+                      annotation_text="rocket grade 99.5%", annotation_font_color=COL["warn"])
+        fig.update_yaxes(title="O₂ mole fraction (%)")
+        st.plotly_chart(style(fig), use_container_width=True)
+
+    # live conservation check (validation shown to the player)
+    perf = game.performance(plant)
+    st.markdown(
+        f'<span class="mono" style="color:#6b7a90;font-size:.75rem">CONSERVATION CHECK · '
+        f'mass err {perf["mass_closure"]:.1e} · energy err {perf["energy_closure"]:.1e} '
+        f'{"✓" if max(perf["mass_closure"], perf["energy_closure"]) < 1e-6 else "✗"}</span>',
+        unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Mission panel, warnings, launch and feedback
+# ---------------------------------------------------------------------------
+st.markdown("---")
+p1, p2 = st.columns([1.4, 1])
+with p1:
+    if mission:
+        st.markdown('<div class="panel-title">MISSION BRIEFING</div>', unsafe_allow_html=True)
+        st.write(mission.briefing)
+        for desc, ok in game.objectives(mission.key, plant):
+            col = COL["ok"] if ok else "#6b7a90"
+            st.markdown(f'<div class="obj" style="color:{col}">{"■" if ok else "□"} {desc}</div>',
+                        unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="panel-title">FREE PLAY</div>', unsafe_allow_html=True)
+        st.write("No objectives and no time limit. Every device efficiency is unlocked. "
+                 "Try it: what does a fourth compressor stage actually buy you?")
+    for kind, msg in warns:
+        {"error": st.error, "warn": st.warning, "info": st.info}[kind](msg)
+
+with p2:
+    if mission and mission.launch and not finished:
+        st.markdown('<div class="panel-title">LAUNCH DIRECTOR</div>', unsafe_allow_html=True)
+        checks = game.launch_checks(plant)
+        go_ = all(ok for _, ok in checks)
+        st.markdown(f'<span class="chip" style="color:{COL["ok"] if go_ else COL["err"]};'
+                    f'border-color:{COL["ok"] if go_ else COL["err"]}">'
+                    f'{"GO FOR LAUNCH" if go_ else "NO-GO"}</span>', unsafe_allow_html=True)
+        if st.button("🚀 LAUNCH", type="primary", use_container_width=True):
+            if go_:
+                st.session_state.result = dict(kind="launch", ok=True,
+                                               delivered=state["rkt_lox_total"])
+                st.session_state.running = False
+                st.balloons()
+            else:
+                st.session_state.scrub = [d for d, ok in checks if not ok]
+            st.rerun()
+        if st.session_state.scrub:
+            st.error("SCRUB · " + " · ".join(st.session_state.scrub))
+
+    res = st.session_state.result
+    if res:
+        good = res["ok"]
+        title = ("LIFTOFF ✔" if res["kind"] == "launch" else "MISSION COMPLETE ✔") if good else "MISSION FAILED ✗"
+        st.markdown(f'<div class="panel-title" style="color:{COL["ok"] if good else COL["err"]};'
+                    f'font-size:1rem">{title}</div>', unsafe_allow_html=True)
+        if not good:
+            st.write(res.get("reason", ""))
+        perf, rows = game.scorecard(plant, res.get("delivered"),
+                                    mission.time_limit_h if mission else None)
+        df = pd.DataFrame([(a, b, g or "") for a, b, g in rows], columns=["Metric", "Value", "Grade"])
+        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.caption("Pad efficiency = minimum (reversible) work for the LOX you delivered ÷ "
+                   "actual work spent. It penalizes device losses, boil-off and overproduction.")
+
+
+# ---------------------------------------------------------------------------
+# Mission bookkeeping and the run loop
+# ---------------------------------------------------------------------------
+if mission and not finished:
+    status = game.mission_status(mission.key, plant)
+    if status == "success":
+        st.session_state.result = dict(kind="goal", ok=True)
+        st.session_state.running = False
+        st.rerun()
+    elif status == "failed":
+        st.session_state.result = dict(kind="timeout", ok=False,
+                                       reason=f"Time limit T+{mission.time_limit_h:.0f} h reached.")
+        st.session_state.running = False
+        st.rerun()
+
+if st.session_state.running and not st.session_state.result:
+    time.sleep(0.35)
+    dt = warp
+    if mission:   # don't overshoot the time limit by a whole tick
+        dt = min(dt, max(mission.time_limit_h * 3600 - plant.t + 1, 1))
+    plant.step(dt)
+    st.rerun()

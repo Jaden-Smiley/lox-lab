@@ -1,0 +1,180 @@
+"""Animated plant schematic (SVG) built from the live plant state.
+
+Pure presentation: reads state and device results, never changes them.
+Gas streams are drawn as molecules (blue O2, gray N2) whose mix matches the
+real composition of each stream; liquid lines animate when a pump runs.
+"""
+
+import math
+import random
+
+C = dict(bg="#070b12", panel="#0d1522", line="#1f2b3d", text="#c8d3e3",
+         dim="#6b7a90", accent="#38bdf8", ok="#34d399", warn="#f59e0b",
+         err="#ef4444", o2="#60a5fa", n2="#94a3b8", lox="#38bdf8", rp1="#f59e0b")
+
+
+def _box(x, y, w, h, title, lines, state):
+    border = {"on": C["ok"], "off": C["line"], "warn": C["warn"], "err": C["err"]}[state]
+    out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="{C["panel"]}" '
+           f'stroke="{border}" stroke-width="1.5"/>',
+           f'<circle cx="{x+w-10}" cy="{y+10}" r="3.5" fill="{border}"'
+           + (' class="blink"' if state in ("warn", "err") else "") + "/>",
+           f'<text x="{x+10}" y="{y+17}" class="t">{title}</text>']
+    for i, ln in enumerate(lines):
+        out.append(f'<text x="{x+10}" y="{y+36+i*15}" class="v">{ln}</text>')
+    return "\n".join(out)
+
+
+def _molecules(path_id, n, frac_o2, dur, active, seed, r=3.2):
+    """Dots travelling along a path; colour mix follows the O2 fraction."""
+    if not active:
+        return ""
+    rng = random.Random(seed)
+    out = []
+    for i in range(n):
+        col = C["o2"] if rng.random() < frac_o2 else C["n2"]
+        begin = -dur * i / n
+        out.append(
+            f'<circle r="{r}" fill="{col}"><animateMotion dur="{dur}s" '
+            f'repeatCount="indefinite" begin="{begin:.2f}s">'
+            f'<mpath href="#{path_id}"/></animateMotion></circle>')
+    return "\n".join(out)
+
+
+def _tank(x, y, w, h, frac, colour, label, value):
+    frac = max(0.0, min(1.0, frac))
+    fh = (h - 4) * frac
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="{C["panel"]}" '
+            f'stroke="{C["line"]}" stroke-width="1.5"/>'
+            f'<rect x="{x+2}" y="{y+h-2-fh:.1f}" width="{w-4}" height="{fh:.1f}" rx="6" '
+            f'fill="{colour}" opacity="0.75"/>'
+            f'<text x="{x+w/2}" y="{y-16}" class="t" text-anchor="middle">{label}</text>'
+            f'<text x="{x+w/2}" y="{y-3}" class="v" text-anchor="middle">{value}</text>')
+
+
+def _pipe(d, active, liquid=False, colour=None):
+    cls = "flow-liq" if (active and liquid) else ""
+    col = colour or (C["lox"] if liquid else C["line"])
+    if not active:
+        col = C["line"]
+    return (f'<path d="{d}" fill="none" stroke="{col}" stroke-width="{4 if liquid else 6}" '
+            f'stroke-linecap="round" class="{cls}" '
+            + ('stroke-dasharray="10 8"' if (active and liquid) else "") + "/>")
+
+
+def render(plant, warnings=()):
+    s = plant.state()
+    c, cfg, f = plant.controls, plant.cfg, s["flows"]
+    on = c.plant_on and f["production"] > 0
+    dev = plant.device_results
+    err_comp = any(k == "error" and "Compressor" in m for k, m in warnings)
+
+    comp = dev.get("compressor") if on else None
+    sep = dev.get("separator") if on else None
+    liq = dev.get("liquefier") if on else None
+    purity = sep["purity"] if sep else float("nan")
+    scale = f["plant_scale"]
+    kw = lambda W: f"{W*scale/1e3:,.0f} kW"
+
+    store_frac = s["store_total"] / cfg.storage_capacity
+    lox_frac = s["rkt_lox_total"] / cfg.rocket_lox_capacity
+    rp1_frac = s["rkt_RP1"] / cfg.rocket_rp1_capacity
+    lox_pump_on = f["lox_pump"] > 1e-6
+    rp1_pump_on = f["rp1_pump"] > 1e-6
+    boiling = f["boil_rocket"] > 1e-6
+
+    parts = []
+    # --- gas paths (molecules ride along these) ---
+    parts.append('<path id="p_air" d="M130,185 H370" fill="none"/>')
+    parts.append('<path id="p_prod" d="M490,185 H550" fill="none"/>')
+    parts.append('<path id="p_waste" d="M430,150 V48" fill="none"/>')
+    parts.append(_pipe("M130,185 H370", on))
+    parts.append(_pipe("M490,185 H550", on))
+    parts.append(_pipe("M430,150 V48", on))
+    speed = max(1.2, 3.5 - c.air_mdot * 0.25)
+    parts.append(_molecules("p_air", 14, 0.21, speed, on, 1))
+    if on:
+        y = purity
+        parts.append(_molecules("p_prod", 6, y, speed * 0.4, on, 2))
+        w = sep["waste"]
+        n_w = w["O2"] / 0.032 + w["N2"] / 0.028
+        frac_w = (w["O2"] / 0.032) / n_w if n_w > 0 else 0
+        parts.append(_molecules("p_waste", 7, frac_w, speed * 0.9, on, 3))
+    parts.append(f'<text x="440" y="40" class="v" fill="{C["dim"]}">N₂-RICH VENT</text>')
+
+    # --- liquid lines ---
+    parts.append(_pipe("M670,185 H730", on, liquid=True))
+    parts.append(_pipe("M820,185 H880", lox_pump_on, liquid=True))
+    parts.append(_pipe("M980,185 H1030 V170 H1082", lox_pump_on, liquid=True))
+    parts.append(_pipe("M820,300 H880", rp1_pump_on, liquid=True, colour=C["rp1"]))
+    parts.append(_pipe("M980,300 H1082", rp1_pump_on, liquid=True, colour=C["rp1"]))
+
+    # --- devices ---
+    parts.append(_box(20, 150, 110, 70, "AIR INTAKE",
+                      [f"{c.air_mdot:.1f} kg/s" if on else "idle", "300 K · 1 atm"],
+                      "on" if on else "off"))
+    parts.append(_box(190, 140, 120, 90, "COMPRESSOR",
+                      [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg",
+                       kw(comp["W_in"]) if comp else "—",
+                       f"T max {max(comp['stage_T_out']):.0f} K" if comp else ""],
+                      "err" if (on and err_comp) else ("on" if on else "off")))
+    parts.append(_box(370, 150, 120, 80, "SEPARATOR",
+                      [f"O₂ {purity:.1%}" if sep else "—", kw(sep["W_in"]) if sep else ""],
+                      ("on" if purity >= 0.995 else "warn") if sep else "off"))
+    parts.append(_box(550, 150, 120, 80, "LIQUEFIER",
+                      [kw(liq["W_in"]) if liq else "—",
+                       f"{f['production']*3600:,.0f} kg/h" if on else ""],
+                      "on" if on else "off"))
+    parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE",
+                       f"{max(s['store_total'], 0):,.0f} kg"))
+    parts.append(_box(880, 155, 100, 60, "LOX PUMP",
+                      [f"{f['lox_pump']:.1f} kg/s" if lox_pump_on else "off"],
+                      "on" if lox_pump_on else "off"))
+    parts.append(_tank(730, 280, 90, 60, 1.0, C["rp1"], "", ""))
+    parts.append(f'<text x="775" y="355" class="t" text-anchor="middle">RP-1 FARM</text>')
+    parts.append(_box(880, 270, 100, 60, "RP-1 PUMP",
+                      [f"{f['rp1_pump']:.1f} kg/s" if rp1_pump_on else "off"],
+                      "on" if rp1_pump_on else "off"))
+
+    # --- Falcon 9 ---
+    x0, w = 1082, 56
+    parts.append(f'<path d="M{x0-4},62 Q{x0-4},14 {x0+w/2},4 Q{x0+w+4},14 {x0+w+4},62 Z" '
+                 f'fill="#e5e7eb" stroke="#9ca3af"/>')
+    parts.append(f'<rect x="{x0}" y="62" width="{w}" height="300" fill="#f3f4f6" stroke="#9ca3af"/>')
+    parts.append(f'<rect x="{x0}" y="96" width="{w}" height="14" fill="#111827"/>')
+    for (y_top, h, frac, col) in ((118, 105, lox_frac, C["lox"]), (232, 112, rp1_frac, C["rp1"])):
+        fh = h * max(0, min(1, frac))
+        parts.append(f'<rect x="{x0+6}" y="{y_top}" width="{w-12}" height="{h}" rx="4" '
+                     f'fill="#d1d5db"/>')
+        parts.append(f'<rect x="{x0+6}" y="{y_top+h-fh:.1f}" width="{w-12}" height="{fh:.1f}" '
+                     f'rx="4" fill="{col}" opacity="0.85"/>')
+    parts.append(f'<rect x="{x0}" y="352" width="{w}" height="10" fill="#111827"/>')
+    parts.append(f'<path d="M{x0},362 l-12,22 M{x0+w},362 l12,22" stroke="#9ca3af" stroke-width="3"/>')
+    parts.append(f'<text x="{x0+w/2}" y="398" class="t" text-anchor="middle">FALCON 9</text>')
+    parts.append(f'<text x="{x0-8}" y="172" class="v" text-anchor="end">{lox_frac:.0%}</text>')
+    parts.append(f'<text x="{x0-8}" y="290" class="v" text-anchor="end">{rp1_frac:.0%}</text>')
+    if boiling:
+        for i in range(5):
+            parts.append(
+                f'<circle cx="{x0+w+6}" cy="120" r="5" fill="#e2e8f0" opacity="0">'
+                f'<animate attributeName="cy" from="122" to="70" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
+                f'<animate attributeName="cx" from="{x0+w+4}" to="{x0+w+24}" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
+                f'<animate attributeName="opacity" values="0;0.7;0" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
+                f'<animate attributeName="r" from="3" to="9" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
+                f'</circle>')
+
+    svg = "\n".join(parts)
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+ html,body{{margin:0;background:{C['bg']};}}
+ svg{{width:100%;height:auto;display:block}}
+ .t{{font:600 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['text']};letter-spacing:.06em}}
+ .v{{font:400 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['accent']}}}
+ .flow-liq{{animation:dash 0.9s linear infinite}}
+ @keyframes dash{{to{{stroke-dashoffset:-18}}}}
+ .blink{{animation:blink 1s steps(2) infinite}}
+ @keyframes blink{{50%{{opacity:.2}}}}
+</style></head><body>
+<svg viewBox="0 0 1180 405" xmlns="http://www.w3.org/2000/svg">{svg}</svg>
+</body></html>"""

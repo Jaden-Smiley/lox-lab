@@ -65,6 +65,7 @@ NAMES = [
     "Q_rej", "Q_leak_store", "Q_leak_rkt",
     "m_air_in", "m_waste_O2", "m_waste_N2", "m_boil_O2", "m_boil_N2",
     "m_rp1_supplied", "m_made_O2", "m_made_N2",
+    "E_min",          # running total of minimum (reversible) work, sep + liq
 ]
 IDX = {n: i for i, n in enumerate(NAMES)}
 EPS = 1e-6  # kg, "empty" threshold
@@ -75,6 +76,14 @@ def _fractions(mO2, mN2, fallback):
     if m <= EPS:
         return fallback
     return {"O2": mO2 / m, "N2": mN2 / m}
+
+
+def mole_purity(mO2, mN2):
+    """O2 mole fraction of a liquid with these species masses (nan if empty)."""
+    if mO2 + mN2 <= EPS:
+        return float("nan")
+    nO2, nN2 = mO2 / pr.O2["M"], mN2 / pr.N2["M"]
+    return nO2 / (nO2 + nN2)
 
 
 def _hfg_mix(w):
@@ -91,6 +100,7 @@ class Plant:
         self.history = {"t": [0.0], "y": [self.y.copy()]}
         self.device_results = {}
         self._update_steady_rates()
+        self.flow_log = [dict(t=0.0, **self.rates(0.0, self.y)[1])]
 
     # -- SSSF part: algebraic, depends only on controls ----------------------
     def _update_steady_rates(self):
@@ -98,7 +108,7 @@ class Plant:
         if not c.plant_on or c.air_mdot <= 0:
             self.device_results = {}
             self.prod = {"O2": 0.0, "N2": 0.0}
-            self.plant_rates = dict(W_comp=0, W_sep=0, W_liq=0, Q_rej=0,
+            self.plant_rates = dict(W_comp=0, W_sep=0, W_liq=0, Q_rej=0, W_min=0,
                                     m_air=0, waste_O2=0, waste_N2=0)
             return
         comp = dv.compressor(c.air_mdot, c.pressure_ratio, c.eta_compressor,
@@ -110,6 +120,7 @@ class Plant:
         self.plant_rates = dict(
             W_comp=comp["W_in"], W_sep=sep["W_in"], W_liq=liq["W_in"],
             Q_rej=comp["Q_rej"] + sep["Q_rej"] + liq["Q_rej"],
+            W_min=sep["W_min"] + liq["W_min"],
             m_air=c.air_mdot, waste_O2=sep["waste"]["O2"], waste_N2=sep["waste"]["N2"])
 
     def set_controls(self, **changes):
@@ -191,6 +202,7 @@ class Plant:
         d[IDX["E_pump_lox"]] = W_pump_lox
         d[IDX["E_pump_rp1"]] = W_pump_rp1
         d[IDX["Q_rej"]] = pr_["Q_rej"] * scale
+        d[IDX["E_min"]] = pr_["W_min"] * scale
         d[IDX["Q_leak_store"]] = Q_s
         d[IDX["Q_leak_rkt"]] = Q_r
         d[IDX["m_air_in"]] = pr_["m_air"] * scale
@@ -219,6 +231,7 @@ class Plant:
         for ti, yi in zip(sol.t[1:], sol.y.T[1:]):
             self.history["t"].append(ti)
             self.history["y"].append(yi.copy())
+            self.flow_log.append(dict(t=ti, **self.rates(ti, yi)[1]))
         return self.state()
 
     # -- reporting ------------------------------------------------------------
@@ -228,8 +241,10 @@ class Plant:
         s["t"] = self.t
         s["store_total"] = s["store_O2"] + s["store_N2"]
         s["rkt_lox_total"] = s["rkt_O2"] + s["rkt_N2"]
-        s["rkt_purity"] = (s["rkt_O2"] / s["rkt_lox_total"]
-                           if s["rkt_lox_total"] > EPS else float("nan"))
+        s["rkt_purity"] = mole_purity(s["rkt_O2"], s["rkt_N2"])
+        s["store_purity"] = mole_purity(s["store_O2"], s["store_N2"])
+        s["product_purity"] = (self.device_results["separator"]["purity"]
+                               if self.device_results else float("nan"))
         s["E_total"] = s["E_comp"] + s["E_sep"] + s["E_liq"] + s["E_pump_lox"] + s["E_pump_rp1"]
         s["flows"] = self.rates(self.t, y)[1]
         return s

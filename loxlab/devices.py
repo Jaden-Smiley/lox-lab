@@ -62,8 +62,8 @@ def compressor(mdot, pressure_ratio, eta_s, n_stages=1, intercool=True,
 # ASSUMPTION: achievable O2 purity rises with feed pressure along a simple
 # saturating curve. This is a game-balance model, not derived physics; the
 # real lower bound on work comes from the entropy of mixing below.
-PURITY_MAX = 0.995
-PURITY_PRESSURE_SCALE = 1.75   # chosen so PR = 6 gives ~95% purity
+PURITY_MAX = 0.999
+PURITY_PRESSURE_SCALE = 1.75   # PR = 6 gives ~95% purity, PR ~10.3 gives 99.5%
 
 
 def achievable_purity(P_feed):
