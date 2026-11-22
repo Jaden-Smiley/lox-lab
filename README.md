@@ -75,5 +75,5 @@ tests/                 pytest
 ```
 pip install -r requirements.txt
 python -m pytest -q        # validation suite
-streamlit run app.py       # the game, opens in your browser
+streamlit run app.py       # the game, opens in your browser (or double-click run.bat on Windows)
 ```
