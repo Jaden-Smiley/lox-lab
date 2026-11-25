@@ -57,6 +57,16 @@ A mission-control dashboard with a main menu of three modes:
 
 **Molecules.** The schematic draws the gas streams as moving molecules (blue O₂, gray N₂) in their real proportions. The product stream gets visibly bluer as purity rises, and the vent carries mostly nitrogen.
 
+## Investigations
+
+`python -m investigations.run_investigations` regenerates every figure in `investigations/figures/` and every number quoted in the report (`investigations/results.json`) in about 5 seconds.
+
+1. Compressor pressure ratio vs. purity and energy: energy is lowest at PR ≈ 4, but rocket grade needs PR ≈ 10.25 (+13% energy).
+2. Staging and intercooling: three intercooled stages save 21% of the work and stay under the 450 K limit. Staging without intercooling costs slightly *more* work than one stage.
+3. O₂ recovery: going from 40% to 95% recovery cuts air flow from 10.7 to 4.5 kg per kg O₂, and total work by 30%.
+4. Liquefaction: condensing at 90 K is 78% of the minimum work. Liquefying all the air instead of separating first costs 3.8× more.
+5. Loading timing: a full load takes about 17 min, and each extra minute topped off boils about 14 kg. A full tank holds only about 14 min without top-off.
+
 ## Layout
 
 ```
