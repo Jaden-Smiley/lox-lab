@@ -67,7 +67,31 @@ def _pipe(d, active, liquid=False, colour=None):
             + ('stroke-dasharray="10 8"' if (active and liquid) else "") + "/>")
 
 
-def render(plant, warnings=()):
+def render(plant, warnings=(), launched=False):
+    """Full standalone HTML page (used for screenshots and as a fallback)."""
+    return _page("\n".join(render_parts(plant, warnings, launched)))
+
+
+_component = None
+
+
+def show(plant, warnings=(), launched=False, key="plant_diagram"):
+    """Draw the schematic in Streamlit as a persistent component.
+
+    The frame is created once; each tick only sends the SVG pieces, and the
+    browser swaps the ones that changed. No reload, no flicker.
+    """
+    global _component
+    import os
+    import streamlit.components.v1 as components
+    if _component is None:
+        _component = components.declare_component(
+            "lox_diagram", path=os.path.join(os.path.dirname(__file__), "diagram_component"))
+    _component(parts=render_parts(plant, warnings, launched), key=key, default=None)
+
+
+def render_parts(plant, warnings=(), launched=False):
+    """The schematic as a list of SVG snippets in drawing order."""
     s = plant.state()
     c, cfg, f = plant.controls, plant.cfg, s["flows"]
     on = c.plant_on and f["production"] > 0
@@ -149,34 +173,41 @@ def render(plant, warnings=()):
                       [f"{f['rp1_pump']:.1f} kg/s" if rp1_pump_on else "off"],
                       "on" if rp1_pump_on else "off"))
 
-    # --- Falcon 9 ---
+    # --- Falcon 9 (one group, so it can lift off as a unit) ---
     x0, w = 1082, 56
-    parts.append(f'<path d="M{x0-4},62 Q{x0-4},14 {x0+w/2},4 Q{x0+w+4},14 {x0+w+4},62 Z" '
-                 f'fill="#e5e7eb" stroke="#9ca3af"/>')
-    parts.append(f'<rect x="{x0}" y="62" width="{w}" height="300" fill="#f3f4f6" stroke="#9ca3af"/>')
-    parts.append(f'<rect x="{x0}" y="96" width="{w}" height="14" fill="#111827"/>')
+    rk = [f'<path d="M{x0-4},62 Q{x0-4},14 {x0+w/2},4 Q{x0+w+4},14 {x0+w+4},62 Z" '
+          f'fill="#e5e7eb" stroke="#9ca3af"/>',
+          f'<rect x="{x0}" y="62" width="{w}" height="300" fill="#f3f4f6" stroke="#9ca3af"/>',
+          f'<rect x="{x0}" y="96" width="{w}" height="14" fill="#111827"/>']
     for (y_top, h, frac, col) in ((118, 105, lox_frac, C["lox"]), (232, 112, rp1_frac, C["rp1"])):
         fh = h * max(0, min(1, frac))
-        parts.append(f'<rect x="{x0+6}" y="{y_top}" width="{w-12}" height="{h}" rx="4" '
-                     f'fill="#d1d5db"/>')
-        parts.append(f'<rect x="{x0+6}" y="{y_top+h-fh:.1f}" width="{w-12}" height="{fh:.1f}" '
-                     f'rx="4" fill="{col}" opacity="0.85"/>')
-    parts.append(f'<rect x="{x0}" y="352" width="{w}" height="10" fill="#111827"/>')
-    parts.append(f'<path d="M{x0},362 l-12,22 M{x0+w},362 l12,22" stroke="#9ca3af" stroke-width="3"/>')
-    parts.append(f'<text x="{x0+w/2}" y="398" class="t" text-anchor="middle">FALCON 9</text>')
-    parts.append(f'<text x="{x0-8}" y="172" class="v" text-anchor="end">{lox_frac:.0%}</text>')
-    parts.append(f'<text x="{x0-8}" y="290" class="v" text-anchor="end">{rp1_frac:.0%}</text>')
-    if boiling:
+        rk.append(f'<rect x="{x0+6}" y="{y_top}" width="{w-12}" height="{h}" rx="4" fill="#d1d5db"/>')
+        rk.append(f'<rect x="{x0+6}" y="{y_top+h-fh:.1f}" width="{w-12}" height="{fh:.1f}" '
+                  f'rx="4" fill="{col}" opacity="0.85"/>')
+    rk.append(f'<rect x="{x0}" y="352" width="{w}" height="10" fill="#111827"/>')
+    rk.append(f'<path d="M{x0},362 l-12,22 M{x0+w},362 l12,22" stroke="#9ca3af" stroke-width="3"/>')
+    if launched:
+        rk.append(f'<g class="flame"><path d="M{x0+8},364 L{x0+w/2},450 L{x0+w-8},364 Z" fill="#f59e0b"/>'
+                  f'<path d="M{x0+18},364 L{x0+w/2},418 L{x0+w-18},364 Z" fill="#fef3c7"/></g>')
+    elif boiling:
         for i in range(5):
-            parts.append(
+            rk.append(
                 f'<circle cx="{x0+w+6}" cy="120" r="5" fill="#e2e8f0" opacity="0">'
                 f'<animate attributeName="cy" from="122" to="70" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
                 f'<animate attributeName="cx" from="{x0+w+4}" to="{x0+w+24}" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
                 f'<animate attributeName="opacity" values="0;0.7;0" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
                 f'<animate attributeName="r" from="3" to="9" dur="2s" begin="{i*0.4}s" repeatCount="indefinite"/>'
                 f'</circle>')
+    parts.append(f'<g class="{"liftoff" if launched else ""}">' + "".join(rk) + "</g>")
+    parts.append(f'<text x="{x0+w/2}" y="398" class="t" text-anchor="middle">'
+                 f'{"LIFTOFF" if launched else "FALCON 9"}</text>')
+    parts.append(f'<text x="{x0-8}" y="158" class="v" text-anchor="end">{lox_frac:.0%}</text>')
+    parts.append(f'<text x="{x0-8}" y="290" class="v" text-anchor="end">{rp1_frac:.0%}</text>')
 
-    svg = "\n".join(parts)
+    return parts
+
+
+def _page(svg):
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -188,6 +219,10 @@ def render(plant, warnings=()):
  .flow-liq{{animation:dash 0.9s linear infinite}}
  @keyframes dash{{to{{stroke-dashoffset:-18}}}}
  .blink{{animation:blink 1s steps(2) infinite}}
+ .liftoff{{animation:lift 6s cubic-bezier(.55,0,.9,.35) .8s forwards}}
+ @keyframes lift{{to{{transform:translateY(-900px)}}}}
+ .flame{{animation:flick .12s steps(2) infinite}}
+ @keyframes flick{{50%{{opacity:.55}}}}
  @keyframes blink{{50%{{opacity:.2}}}}
 </style></head><body>
 <svg viewBox="0 0 1180 420" xmlns="http://www.w3.org/2000/svg">{svg}</svg>

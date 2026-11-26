@@ -223,12 +223,24 @@ def over_temperature(plant):
 
 
 # ---------------------------------------------------------------------------
+def achievable_purity(controls):
+    """Product purity the current settings would give (plant on or off)."""
+    from . import devices as dv
+    return dv.achievable_purity(controls.inlet_P * controls.pressure_ratio)
+
+
 def next_step(mission_key, plant, running):
     """One plain-language hint telling a new player what to do next."""
     s, c, cfg = plant.state(), plant.controls, plant.cfg
     f = s["flows"]
     store, rkt = s["store_total"], s["rkt_lox_total"]
     if not c.plant_on and store < 1 and rkt < 1:
+        if mission_key in ("rocket_grade", "launch_window") and achievable_purity(c) < ROCKET_GRADE:
+            return ("**Set up first:** under Compressor, raise **Pressure ratio** to about 10.3 and set "
+                    "**Stages** to 3. Low-purity LOX made now would dilute your tank. Then turn the plant on.")
+        if mission_key == "lean_machine" and (c.pressure_ratio > 5.5 or c.n_stages < 3):
+            return ("**Set up first:** purity only needs 90%, so lower **Pressure ratio** to about 5, set "
+                    "**Stages** to 3 and **O₂ recovery** to 0.95. Then turn the plant on.")
         return "Turn the plant on to start making LOX from air (button below, or the **Plant** switch under Plant Controls)."
     if not running and plant.t == 0:
         return ("Start the clock (button below, or **▶ RUN** in the sidebar). Use the **Time warp** slider to "

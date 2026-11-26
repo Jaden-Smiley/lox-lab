@@ -29,7 +29,7 @@ st.markdown("""
 .stApp { background:#070b12; }
 h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
   font-family:'JetBrains Mono', ui-monospace, monospace !important; letter-spacing:.03em; }
-[data-testid="stMetricValue"] { font-size:1.35rem; color:#e2e8f0; }
+[data-testid="stMetricValue"] { font-size:1.2rem; color:#e2e8f0; }
 [data-testid="stMetricLabel"] { color:#6b7a90; text-transform:uppercase; font-size:.72rem; }
 [data-testid="stMetric"] { background:#0d1522; border:1px solid #1f2b3d; border-radius:8px; padding:10px 14px; }
 .clock { font-family:'JetBrains Mono',monospace; font-size:2rem; color:#38bdf8; text-align:right; }
@@ -38,6 +38,9 @@ h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"]
 .panel-title { font-family:'JetBrains Mono',monospace; color:#6b7a90; font-size:.78rem;
                letter-spacing:.12em; margin:2px 0 6px 0; }
 .obj { font-family:'JetBrains Mono',monospace; font-size:.85rem; margin:2px 0; }
+/* Live updates: don't fade elements while a tick is computing (that fade is the flicker) */
+[data-stale="true"], .stale-element { opacity: 1 !important; transition: none !important; }
+[data-testid="stStatusWidget"] { visibility: hidden; }
 </style>""", unsafe_allow_html=True)
 
 
@@ -50,6 +53,37 @@ def new_plant():
     st.session_state.result = None       # mission outcome dict
     st.session_state.scrub = None
     st.session_state.trip = None
+    for k in [k for k in st.session_state if str(k).startswith(("ctl_", "cfg_"))]:
+        del st.session_state[k]          # controls re-initialise from the new plant
+
+
+def apply_control(name, scale=1.0):
+    """on_change callback: push one widget's value into the plant, enforce limits."""
+    plant = st.session_state.plant
+    v = st.session_state[f"ctl_{name}"]
+    plant.set_controls(**{name: v * scale if scale != 1.0 else v})
+    T_trip = game.over_temperature(plant)
+    if T_trip:   # enforce the operating limit: the compressor trips offline
+        plant.set_controls(plant_on=False)
+        st.session_state["ctl_plant_on"] = False
+        st.session_state.trip = (f"COMPRESSOR TRIP: discharge would reach {T_trip:.0f} K, above the "
+                                 f"{game.STAGE_T_LIMIT:.0f} K limit. Plant shut down. Add stages or "
+                                 "intercooling, or lower the pressure ratio, then restart.")
+    elif name == "plant_on" and v:
+        st.session_state.trip = None
+
+
+def turn_plant_on():
+    st.session_state["ctl_plant_on"] = True
+    apply_control("plant_on")
+
+
+def apply_tanks():
+    plant = st.session_state.plant
+    plant.cfg.storage_heat_leak = st.session_state.cfg_q_s * 1e3
+    plant.cfg.rocket_heat_leak = st.session_state.cfg_q_r * 1e3
+    if plant.t == 0:
+        plant.set_initial_storage(st.session_state.cfg_m0 * 1000)
 
 
 if "plant" not in st.session_state:
@@ -72,22 +106,24 @@ def fmt_clock(t):
 with st.sidebar:
     st.markdown("### 🚀 LOX LAB")
     st.caption("Falcon 9 propellant plant · AME 310 virtual thermo lab")
-    mode = st.radio("MAIN MENU", ["Mission Mode", "Free Play", "Comparison Mode"],
-                    key="mode_radio",
-                    index=["Mission Mode", "Free Play", "Comparison Mode"].index(st.session_state.mode))
-    if mode != st.session_state.mode:
-        st.session_state.mode = mode
-        new_plant()
-        st.rerun()
+    # Keyed widgets + callbacks: the widgets keep a stable identity across reruns,
+    # so the dropdown never closes or resets under the player's cursor.
+    TITLES = {m.title: m.key for m in game.MISSIONS}
+    st.session_state.setdefault("mode_radio", st.session_state.mode)
+    st.session_state.setdefault("mission_pick", game.MISSION_BY_KEY[st.session_state.mission].title)
 
+    def _on_mode():
+        st.session_state.mode = st.session_state.mode_radio
+        new_plant()
+
+    def _on_mission():
+        st.session_state.mission = TITLES[st.session_state.mission_pick]
+        new_plant()
+
+    mode = st.radio("MAIN MENU", ["Mission Mode", "Free Play", "Comparison Mode"],
+                    key="mode_radio", on_change=_on_mode)
     if mode == "Mission Mode":
-        titles = {m.title: m.key for m in game.MISSIONS}
-        cur = game.MISSION_BY_KEY[st.session_state.mission].title
-        pick = st.selectbox("MISSION", list(titles), index=list(titles).index(cur))
-        if titles[pick] != st.session_state.mission:
-            st.session_state.mission = titles[pick]
-            new_plant()
-            st.rerun()
+        st.selectbox("MISSION", list(TITLES), key="mission_pick", on_change=_on_mission)
 
     if mode != "Comparison Mode":
         st.markdown("---")
@@ -320,14 +356,7 @@ def dashboard():
                 st.info(hint)
                 slot = st.empty()   # fixed slot so a stale button never lingers during auto-run
                 if not plant.controls.plant_on and state["store_total"] < 1 and state["rkt_lox_total"] < 1:
-                    if slot.button("⚡ Turn the plant on", width="stretch"):
-                        plant.set_controls(plant_on=True)
-                        T_trip = game.over_temperature(plant)
-                        if T_trip:
-                            plant.set_controls(plant_on=False)
-                            st.session_state.trip = (f"COMPRESSOR TRIP: discharge would reach {T_trip:.0f} K. "
-                                                     "Add stages or lower the pressure ratio, then restart.")
-                        st.rerun()
+                    slot.button("⚡ Turn the plant on", width="stretch", on_click=turn_plant_on)
                 elif not st.session_state.running and plant.t == 0:
                     if slot.button("▶ Start the clock", width="stretch"):
                         st.session_state.running = True
@@ -369,15 +398,15 @@ def dashboard():
     for kind, msg in warns:
         {"error": st.error, "warn": st.warning, "info": st.info}[kind](msg)
 
-    components.html(diagram.render(plant, warns), height=420)
+    diagram.show(plant, warns, launched=(st.session_state.result or {}).get("kind") == "launch")
 
     f = state["flows"]
     m = st.columns(6)
-    m[0].metric("Storage LOX", f"{max(state['store_total'], 0):,.0f} kg")
-    m[1].metric("Rocket LOX", f"{state['rkt_lox_total']:,.0f} kg",
+    m[0].metric("Storage LOX", f"{max(state['store_total'], 0)/1000:,.2f} t")
+    m[1].metric("Rocket LOX", f"{state['rkt_lox_total']/1000:,.2f} t",
                 f"-{f['boil_rocket']:.2f} kg/s boil-off" if f["boil_rocket"] > 0 else None,
                 delta_color="normal", delta_arrow="off")
-    m[2].metric("Rocket RP-1", f"{state['rkt_RP1']:,.0f} kg")
+    m[2].metric("Rocket RP-1", f"{state['rkt_RP1']/1000:,.2f} t")
     m[3].metric("Power draw", f"{f['power_total']/1e3:,.0f} kW")
     m[4].metric("Energy used", f"{state['E_total']/3.6e9:.2f} MWh")
     pur = state["store_purity"] if state["store_total"] > 1 else state["product_purity"]
@@ -391,61 +420,55 @@ def dashboard():
     with left:
         c = plant.controls
         st.markdown('<div class="panel-title">PLANT CONTROLS</div>', unsafe_allow_html=True)
-        new = {}
+        # Every control is a keyed widget with an on_change callback, so a change is
+        # applied before the next redraw. No full-page reload, so a slider keeps
+        # focus and never snaps back while you drag it.
+        def ctl(widget, label, name, scale=1.0, **kw):
+            key = f"ctl_{name}"
+            if key not in st.session_state:
+                v = getattr(c, name)
+                st.session_state[key] = v / scale if scale != 1.0 else v
+            return widget(label, key=key, on_change=apply_control, args=(name, scale), **kw)
+
         t1, t2, t3 = st.columns(3)
-        new["plant_on"] = t1.toggle("Plant", c.plant_on, disabled=finished)
-        new["lox_pump_on"] = t2.toggle("LOX pump", c.lox_pump_on, disabled=finished)
-        new["rp1_pump_on"] = t3.toggle("RP-1 pump", c.rp1_pump_on, disabled=finished)
+        ctl(t1.toggle, "Plant", "plant_on", disabled=finished)
+        ctl(t2.toggle, "LOX pump", "lox_pump_on", disabled=finished)
+        ctl(t3.toggle, "RP-1 pump", "rp1_pump_on", disabled=finished)
         with st.expander("Compressor", expanded=True):
-            new["air_mdot"] = st.slider("Air flow (kg/s)", 1.0, 10.0, float(c.air_mdot), 0.5, disabled=finished)
-            new["pressure_ratio"] = st.slider("Pressure ratio", 2.0, 14.0, float(c.pressure_ratio), 0.1, disabled=finished)
+            ctl(st.slider, "Air flow (kg/s)", "air_mdot", min_value=1.0, max_value=10.0, step=0.5, disabled=finished)
+            ctl(st.slider, "Pressure ratio", "pressure_ratio", min_value=2.0, max_value=14.0, step=0.1, disabled=finished)
             cc1, cc2 = st.columns(2)
-            new["n_stages"] = cc1.number_input("Stages", 1, 4, int(c.n_stages), disabled=finished)
-            new["intercool"] = cc2.checkbox("Intercooling", c.intercool, disabled=finished)
+            ctl(cc1.number_input, "Stages", "n_stages", min_value=1, max_value=4, step=1, disabled=finished)
+            ctl(cc2.checkbox, "Intercooling", "intercool", disabled=finished)
         with st.expander("Separator & liquefier", expanded=True):
-            new["recovery"] = st.slider("O₂ recovery", 0.4, 0.95, float(c.recovery), 0.05, disabled=finished)
+            ctl(st.slider, "O₂ recovery", "recovery", min_value=0.4, max_value=0.95, step=0.05, disabled=finished)
             if locked:
                 st.caption(f"Hardware (fixed in missions): compressor η_s {c.eta_compressor:.2f} · "
                            f"separator η_II {c.eta_separator:.2f} · liquefier FOM {c.liquefier_fom:.2f}")
             else:
-                new["eta_compressor"] = st.slider("Compressor η_s", 0.6, 0.95, float(c.eta_compressor), 0.01)
-                new["eta_separator"] = st.slider("Separator η_II", 0.1, 0.6, float(c.eta_separator), 0.01)
-                new["liquefier_fom"] = st.slider("Liquefier FOM", 0.15, 0.6, float(c.liquefier_fom), 0.01)
+                ctl(st.slider, "Compressor η_s", "eta_compressor", min_value=0.6, max_value=0.95, step=0.01)
+                ctl(st.slider, "Separator η_II", "eta_separator", min_value=0.1, max_value=0.6, step=0.01)
+                ctl(st.slider, "Liquefier FOM", "liquefier_fom", min_value=0.15, max_value=0.6, step=0.01)
         with st.expander("Intake air & tanks", expanded=not locked):
             if locked:
                 st.caption("Standard day in missions: intake air 300 K, 1.00 atm. Tank heat leaks: "
                            f"storage {plant.cfg.storage_heat_leak/1e3:.1f} kW, rocket "
                            f"{plant.cfg.rocket_heat_leak/1e3:.0f} kW.")
             else:
-                new["inlet_T"] = st.slider("Intake air temperature (K)", 270.0, 320.0, float(c.inlet_T), 1.0)
-                new["inlet_P"] = st.slider("Intake air pressure (atm)", 0.80, 1.05,
-                                           float(c.inlet_P / 101325), 0.01) * 101325
-                q_s = st.slider("Storage tank heat leak (kW)", 0.5, 10.0, plant.cfg.storage_heat_leak / 1e3, 0.5)
-                q_r = st.slider("Rocket tank heat leak (kW)", 10.0, 100.0, plant.cfg.rocket_heat_leak / 1e3, 5.0)
-                m0 = st.slider("Initial LOX in storage (t)", 0.0, 30.0,
-                               float(plant.y0[0] + plant.y0[1]) / 1000, 1.0, disabled=plant.t > 0,
-                               help="Initial tank condition. Can only be set before the clock starts.")
-                if (q_s * 1e3, q_r * 1e3) != (plant.cfg.storage_heat_leak, plant.cfg.rocket_heat_leak):
-                    plant.cfg.storage_heat_leak, plant.cfg.rocket_heat_leak = q_s * 1e3, q_r * 1e3
-                    st.rerun()
-                if plant.t == 0 and abs(m0 * 1000 - (plant.y0[0] + plant.y0[1])) > 1:
-                    plant.set_initial_storage(m0 * 1000)
-                    st.rerun()
+                ctl(st.slider, "Intake air temperature (K)", "inlet_T", min_value=270.0, max_value=320.0, step=1.0)
+                ctl(st.slider, "Intake air pressure (atm)", "inlet_P", scale=101325.0,
+                    min_value=0.80, max_value=1.05, step=0.01)
+                st.session_state.setdefault("cfg_q_s", plant.cfg.storage_heat_leak / 1e3)
+                st.session_state.setdefault("cfg_q_r", plant.cfg.rocket_heat_leak / 1e3)
+                st.session_state.setdefault("cfg_m0", float(plant.y0[0] + plant.y0[1]) / 1000)
+                st.slider("Storage tank heat leak (kW)", 0.5, 10.0, step=0.5, key="cfg_q_s", on_change=apply_tanks)
+                st.slider("Rocket tank heat leak (kW)", 10.0, 100.0, step=5.0, key="cfg_q_r", on_change=apply_tanks)
+                st.slider("Initial LOX in storage (t)", 0.0, 30.0, step=1.0, key="cfg_m0", on_change=apply_tanks,
+                          disabled=plant.t > 0,
+                          help="Initial tank condition. Can only be set before the clock starts.")
         with st.expander("Ground support pumps"):
-            new["lox_pump_mdot"] = st.slider("LOX pump (kg/s)", 5.0, 40.0, float(c.lox_pump_mdot), 1.0, disabled=finished)
-            new["rp1_pump_mdot"] = st.slider("RP-1 pump (kg/s)", 2.0, 20.0, float(c.rp1_pump_mdot), 1.0, disabled=finished)
-        changed = {k: v for k, v in new.items() if abs(getattr(c, k) - v) > 1e-9}
-        if changed:
-            plant.set_controls(**changed)
-            T_trip = game.over_temperature(plant)
-            if T_trip:   # enforce the operating limit: the compressor trips offline
-                plant.set_controls(plant_on=False)
-                st.session_state.trip = (f"COMPRESSOR TRIP: discharge would reach {T_trip:.0f} K, above the "
-                                         f"{game.STAGE_T_LIMIT:.0f} K limit. Plant shut down. Add stages or "
-                                         "intercooling, or lower the pressure ratio, then restart.")
-            elif changed.get("plant_on"):
-                st.session_state.trip = None
-            st.rerun()
+            ctl(st.slider, "LOX pump (kg/s)", "lox_pump_mdot", min_value=5.0, max_value=40.0, step=1.0, disabled=finished)
+            ctl(st.slider, "RP-1 pump (kg/s)", "rp1_pump_mdot", min_value=2.0, max_value=20.0, step=1.0, disabled=finished)
         if st.session_state.get("trip"):
             st.error(st.session_state.trip)
 
