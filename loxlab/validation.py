@@ -13,7 +13,7 @@ import math
 
 from . import devices as dv
 from . import properties as pr
-from .plant import Plant, Config, Controls
+from .plant import Plant, Config, Controls, IDX
 
 
 # ---------------------------------------------------------------------------
@@ -22,11 +22,12 @@ from .plant import Plant, Config, Controls
 def mass_balance(plant):
     """Return {species: relative error} for air in = everything out + stored."""
     s = plant.state()
+    y0 = {n: plant.y0[IDX[n]] for n in IDX}
     w_o2 = pr.mass_fraction_o2_air()
     air = s["m_air_in"]
     err = {}
     for sp, frac in (("O2", w_o2), ("N2", 1 - w_o2)):
-        into = air * frac
+        into = air * frac + y0[f"store_{sp}"] + y0[f"rkt_{sp}"]   # initial inventory counts
         out = s[f"m_waste_{sp}"] + s[f"m_boil_{sp}"] + s[f"store_{sp}"] + s[f"rkt_{sp}"]
         err[sp] = abs(into - out) / max(into, 1e-12)
     return err
@@ -42,10 +43,11 @@ def energy_balance(plant):
     Returns the relative imbalance.
     """
     s = plant.state()
-    E_in = s["E_total"] + s["Q_leak_store"] + s["Q_leak_rkt"]
+    y0 = {n: plant.y0[IDX[n]] for n in IDX}
+    E_in = s["E_total"] + s["Q_leak_store"] + s["Q_leak_rkt"] + s["H_air_in"]
     H_vap = sum(s[f"m_boil_{sp}"] * dv.vapor_enthalpy(sp) for sp in ("O2", "N2"))
-    H_liq = sum((s[f"store_{sp}"] + s[f"rkt_{sp}"]) * dv.liquid_enthalpy(sp)
-                for sp in ("O2", "N2"))
+    H_liq = sum((s[f"store_{sp}"] + s[f"rkt_{sp}"] - y0[f"store_{sp}"] - y0[f"rkt_{sp}"])
+                * dv.liquid_enthalpy(sp) for sp in ("O2", "N2"))   # change in stored enthalpy
     H_rp1 = s["E_pump_rp1"]          # pump work stays in the RP-1 as internal energy
     E_out_and_stored = s["Q_rej"] + H_vap + H_liq + H_rp1
     return abs(E_in - E_out_and_stored) / max(abs(E_in), 1e-12)
@@ -119,6 +121,16 @@ def reference_mission(cfg=None):
     return p
 
 
+def check_off_design_conservation():
+    """Hot day, low inlet pressure, LOX already in storage, all pumps running:
+    conservation must still close."""
+    p = Plant(Config(), Controls(inlet_T=315.0, inlet_P=0.9 * pr.P0, pressure_ratio=11.0,
+                                 n_stages=3, lox_pump_on=True, rp1_pump_on=True))
+    p.set_initial_storage(8000.0)
+    p.step(2 * 3600)
+    return max(max(mass_balance(p).values()), energy_balance(p))
+
+
 def check_solver_convergence():
     """Tighten rtol 100x and halve max_step: final rocket LOX must not move."""
     a = reference_mission(Config(rtol=1e-6, max_step=30))
@@ -152,6 +164,8 @@ def report():
                      f"rel err {r['q_ext_err']:.2%}")
     e = check_storage_fill_analytic()
     lines.append(f"{ok(e,1e-6)}  storage fill vs analytic     rel err {e:.2e}")
+    e = check_off_design_conservation()
+    lines.append(f"{ok(e,1e-6)}  off-design run (hot day, preloaded) rel err {e:.2e}")
     e = check_solver_convergence()
     lines.append(f"{ok(e,1e-4)}  solver tolerance convergence rel diff {e:.2e}")
     return "\n".join(lines)

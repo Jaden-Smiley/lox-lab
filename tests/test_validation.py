@@ -41,3 +41,7 @@ def test_storage_fill_analytic():
 
 def test_solver_convergence():
     assert v.check_solver_convergence() < 1e-4
+
+
+def test_off_design_conservation():
+    assert v.check_off_design_conservation() < 1e-6

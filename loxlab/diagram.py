@@ -13,6 +13,11 @@ C = dict(bg="#070b12", panel="#0d1522", line="#1f2b3d", text="#c8d3e3",
          err="#ef4444", o2="#60a5fa", n2="#94a3b8", lox="#38bdf8", rp1="#f59e0b")
 
 
+def _tag(x, y, text, transient=False):
+    col = C["warn"] if transient else C["dim"]
+    return f'<text x="{x}" y="{y}" class="tag" fill="{col}" text-anchor="middle">{text}</text>'
+
+
 def _box(x, y, w, h, title, lines, state):
     border = {"on": C["ok"], "off": C["line"], "warn": C["warn"], "err": C["err"]}[state]
     out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="{C["panel"]}" '
@@ -110,8 +115,9 @@ def render(plant, warnings=()):
     parts.append(_pipe("M980,300 H1082", rp1_pump_on, liquid=True, colour=C["rp1"]))
 
     # --- devices ---
-    parts.append(_box(20, 150, 110, 70, "AIR INTAKE",
-                      [f"{c.air_mdot:.1f} kg/s" if on else "idle", "300 K · 1 atm"],
+    parts.append(_box(20, 142, 110, 86, "AIR INTAKE",
+                      [f"{c.air_mdot:.1f} kg/s" if on else "idle",
+                       f"{c.inlet_T:.0f} K", f"{c.inlet_P/101325:.2f} atm"],
                       "on" if on else "off"))
     parts.append(_box(190, 140, 120, 90, "COMPRESSOR",
                       [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg",
@@ -131,6 +137,13 @@ def render(plant, warnings=()):
                       [f"{f['lox_pump']:.1f} kg/s" if lox_pump_on else "off"],
                       "on" if lox_pump_on else "off"))
     parts.append(_tank(730, 280, 90, 60, 1.0, C["rp1"], "", ""))
+    for x, y in ((250, 244), (430, 244), (610, 244), (930, 229), (930, 344)):
+        parts.append(_tag(x, y, "SSSF"))
+    parts.append(_tag(775, 273, "TRANSIENT CV", True))
+    parts.append(_tag(1110, 414, "TRANSIENT CV", True))
+    parts.append(f'<text x="20" y="20" class="tag" fill="{C["dim"]}">SSSF = steady-flow device</text>'
+                 f'<text x="20" y="34" class="tag" fill="{C["warn"]}">TRANSIENT CV = control volume '
+                 f'whose mass changes with time</text>')
     parts.append(f'<text x="775" y="355" class="t" text-anchor="middle">RP-1 FARM</text>')
     parts.append(_box(880, 270, 100, 60, "RP-1 PUMP",
                       [f"{f['rp1_pump']:.1f} kg/s" if rp1_pump_on else "off"],
@@ -170,11 +183,12 @@ def render(plant, warnings=()):
  html,body{{margin:0;background:{C['bg']};}}
  svg{{width:100%;height:auto;display:block}}
  .t{{font:600 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['text']};letter-spacing:.06em}}
+ .tag{{font:600 9px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.08em}}
  .v{{font:400 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['accent']}}}
  .flow-liq{{animation:dash 0.9s linear infinite}}
  @keyframes dash{{to{{stroke-dashoffset:-18}}}}
  .blink{{animation:blink 1s steps(2) infinite}}
  @keyframes blink{{50%{{opacity:.2}}}}
 </style></head><body>
-<svg viewBox="0 0 1180 405" xmlns="http://www.w3.org/2000/svg">{svg}</svg>
+<svg viewBox="0 0 1180 420" xmlns="http://www.w3.org/2000/svg">{svg}</svg>
 </body></html>"""

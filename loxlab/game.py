@@ -155,6 +155,9 @@ def warnings(plant, purity_matters=True):
     if comp and max(comp["stage_T_out"]) > STAGE_T_LIMIT:
         out.append(("error", f"Compressor discharge {max(comp['stage_T_out']):.0f} K exceeds "
                     f"{STAGE_T_LIMIT:.0f} K limit. Add stages or intercooling."))
+    if not math.isnan(s["product_purity"]) and c.inlet_P < 0.95 * 101_325 and c.plant_on:
+        out.append(("info", f"Low intake pressure ({c.inlet_P/101_325:.2f} atm) lowers the "
+                    "separator feed pressure and therefore purity."))
     f = s["flows"]
     if c.plant_on and f["plant_scale"] < 0.999:
         out.append(("warn", "Storage full: plant throttled to match outflow."))
@@ -164,7 +167,7 @@ def warnings(plant, purity_matters=True):
         out.append(("warn", f"Rocket LOX boiling off at {f['boil_rocket']:.2f} kg/s with no top-off."))
     if purity_matters and c.plant_on and s["product_purity"] < ROCKET_GRADE:
         out.append(("info", f"Product purity {s['product_purity']:.2%} is below rocket grade "
-                    f"(needs PR ≳ 10.3)."))
+                    f"(needs PR ≳ 10.25)."))
     return out
 
 
@@ -181,6 +184,8 @@ def run_scenario(controls: dict, max_hours=14.0, target_store=None, dt=600.0):
         if plant.state()["store_total"] >= target:
             t_store = plant.t
             break
+    comp = plant.device_results.get("compressor")
+    sep = plant.device_results.get("separator")
     if t_store is not None:
         plant.set_controls(plant_on=False, lox_pump_on=True, rp1_pump_on=True)
         while plant.state()["rkt_lox_total"] < 0.99 * cfg.rocket_lox_capacity:
@@ -189,9 +194,29 @@ def run_scenario(controls: dict, max_hours=14.0, target_store=None, dt=600.0):
                 break
     s = plant.state()
     perf = performance(plant, delivered_kg=s["rkt_lox_total"])
-    comp = plant.device_results.get("compressor") if plant.controls.plant_on else None
+    from . import devices as dv
+    w = {"O2": s["rkt_O2"], "N2": s["rkt_N2"]}
+    m_r = max(s["rkt_lox_total"], 1e-9)
+    rho = dv.liquid_mixture_density({k: v / m_r for k, v in w.items()})
     return plant, dict(
         reached=t_store is not None,
         time_to_fill_h=(t_store / 3600) if t_store else float("nan"),
         total_time_h=plant.t / 3600, rocket_lox=s["rkt_lox_total"],
-        purity=s["rkt_purity"], **perf)
+        rocket_lox_volume_m3=s["rkt_lox_total"] / rho,
+        purity=s["rkt_purity"],
+        feed_pressure_bar=comp["P_exit"] / 1e5 if comp else float("nan"),
+        discharge_T=max(comp["stage_T_out"]) if comp else float("nan"),
+        product_purity=sep["purity"] if sep else float("nan"),
+        W_comp_mwh=s["E_comp"] / 3.6e9, W_sep_mwh=s["E_sep"] / 3.6e9,
+        W_liq_mwh=s["E_liq"] / 3.6e9,
+        W_pumps_mwh=(s["E_pump_lox"] + s["E_pump_rp1"]) / 3.6e9,
+        Q_rej_mwh=s["Q_rej"] / 3.6e9,
+        Q_leak_mwh=(s["Q_leak_store"] + s["Q_leak_rkt"]) / 3.6e9, **perf)
+
+
+def over_temperature(plant):
+    """Peak compressor discharge temperature if it exceeds the limit, else None."""
+    comp = plant.device_results.get("compressor")
+    if plant.controls.plant_on and comp and max(comp["stage_T_out"]) > STAGE_T_LIMIT:
+        return max(comp["stage_T_out"])
+    return None

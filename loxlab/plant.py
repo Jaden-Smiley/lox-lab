@@ -30,6 +30,8 @@ class Controls:
     """Everything the player can change while the plant runs."""
     plant_on: bool = True
     air_mdot: float = 5.0            # kg/s of atmospheric air drawn in
+    inlet_T: float = 300.0           # K, intake air temperature (hot/cold day)
+    inlet_P: float = 101_325.0       # Pa, intake air pressure (weather/altitude)
     pressure_ratio: float = 6.0
     n_stages: int = 2
     intercool: bool = True
@@ -66,6 +68,7 @@ NAMES = [
     "m_air_in", "m_waste_O2", "m_waste_N2", "m_boil_O2", "m_boil_N2",
     "m_rp1_supplied", "m_made_O2", "m_made_N2",
     "E_min",          # running total of minimum (reversible) work, sep + liq
+    "H_air_in",       # enthalpy carried in by intake air, relative to T0
 ]
 IDX = {n: i for i, n in enumerate(NAMES)}
 EPS = 1e-6  # kg, "empty" threshold
@@ -109,10 +112,11 @@ class Plant:
             self.device_results = {}
             self.prod = {"O2": 0.0, "N2": 0.0}
             self.plant_rates = dict(W_comp=0, W_sep=0, W_liq=0, Q_rej=0, W_min=0,
-                                    m_air=0, waste_O2=0, waste_N2=0)
+                                    m_air=0, waste_O2=0, waste_N2=0, H_in=0)
             return
         comp = dv.compressor(c.air_mdot, c.pressure_ratio, c.eta_compressor,
-                             c.n_stages, c.intercool, aftercool=True)
+                             c.n_stages, c.intercool, aftercool=True,
+                             T_in=c.inlet_T, P_in=c.inlet_P)
         sep = dv.separator(c.air_mdot, comp["P_exit"], c.recovery, c.eta_separator)
         liq = dv.liquefier(sep["product"], c.liquefier_fom)
         self.device_results = dict(compressor=comp, separator=sep, liquefier=liq)
@@ -121,7 +125,20 @@ class Plant:
             W_comp=comp["W_in"], W_sep=sep["W_in"], W_liq=liq["W_in"],
             Q_rej=comp["Q_rej"] + sep["Q_rej"] + liq["Q_rej"],
             W_min=sep["W_min"] + liq["W_min"],
-            m_air=c.air_mdot, waste_O2=sep["waste"]["O2"], waste_N2=sep["waste"]["N2"])
+            m_air=c.air_mdot, waste_O2=sep["waste"]["O2"], waste_N2=sep["waste"]["N2"],
+            H_in=c.air_mdot * pr.AIR["cp"] * (c.inlet_T - pr.T0))
+
+    def set_initial_storage(self, mass_kg, purity_mol=0.995):
+        """Start with LOX already in storage (only before the clock starts)."""
+        if self.t > 0:
+            raise RuntimeError("initial conditions can only be set at t = 0")
+        x = purity_mol
+        w_o2 = x * pr.O2["M"] / (x * pr.O2["M"] + (1 - x) * pr.N2["M"])
+        self.y[IDX["store_O2"]] = mass_kg * w_o2
+        self.y[IDX["store_N2"]] = mass_kg * (1 - w_o2)
+        self.y0 = self.y.copy()
+        self.history = {"t": [0.0], "y": [self.y.copy()]}
+        self.flow_log = [dict(t=0.0, **self.rates(0.0, self.y)[1])]
 
     def set_controls(self, **changes):
         for k, v in changes.items():
@@ -208,10 +225,15 @@ class Plant:
         d[IDX["m_air_in"]] = pr_["m_air"] * scale
         d[IDX["m_waste_O2"]] = pr_["waste_O2"] * scale
         d[IDX["m_waste_N2"]] = pr_["waste_N2"] * scale
+        d[IDX["H_air_in"]] = pr_["H_in"] * scale
 
+        comp = self.device_results.get("compressor")
         flows = dict(production=prod_tot * scale, plant_scale=scale,
                      boil_store=boil_s, boil_rocket=boil_r + flash,
                      lox_pump=p, rp1_pump=q,
+                     Q_rej=pr_["Q_rej"] * scale, Q_leak=Q_s + Q_r,
+                     T_discharge=max(comp["stage_T_out"]) if comp else float("nan"),
+                     P_feed=comp["P_exit"] if comp else float("nan"),
                      power_total=(pr_["W_comp"] + pr_["W_sep"] + pr_["W_liq"]) * scale
                      + W_pump_lox + W_pump_rp1)
         return d, flows

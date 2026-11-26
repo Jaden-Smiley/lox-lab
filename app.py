@@ -49,6 +49,7 @@ def new_plant():
     st.session_state.running = False
     st.session_state.result = None       # mission outcome dict
     st.session_state.scrub = None
+    st.session_state.trip = None
 
 
 if "plant" not in st.session_state:
@@ -98,13 +99,13 @@ with st.sidebar:
         c1, c2 = st.columns(2)
         finished = st.session_state.result is not None
         if c1.button("⏸ PAUSE" if st.session_state.running else "▶ RUN",
-                     use_container_width=True, disabled=finished):
+                     width="stretch", disabled=finished):
             st.session_state.running = not st.session_state.running
             st.rerun()
-        if c2.button("⟲ RESET", use_container_width=True):
+        if c2.button("⟲ RESET", width="stretch"):
             new_plant()
             st.rerun()
-        if st.button("⏭ Step one tick", use_container_width=True,
+        if st.button("⏭ Step one tick", width="stretch",
                      disabled=st.session_state.running or finished):
             plant.step(warp)
             st.rerun()
@@ -117,6 +118,9 @@ def case_controls(label, defaults, key):
     st.markdown(f'<div class="panel-title">{label}</div>', unsafe_allow_html=True)
     d = {}
     d["air_mdot"] = st.slider("Air flow (kg/s)", 1.0, 10.0, defaults["air_mdot"], 0.5, key=key + "m")
+    d["inlet_T"] = st.slider("Intake air temperature (K)", 270.0, 320.0, defaults["inlet_T"], 1.0, key=key + "T")
+    d["inlet_P"] = st.slider("Intake air pressure (atm)", 0.80, 1.05, defaults["inlet_P"] / 101325, 0.01,
+                             key=key + "P") * 101325
     d["pressure_ratio"] = st.slider("Pressure ratio", 2.0, 14.0, defaults["pressure_ratio"], 0.1, key=key + "p")
     d["n_stages"] = st.slider("Compressor stages", 1, 4, defaults["n_stages"], key=key + "n")
     d["intercool"] = st.checkbox("Intercooling", defaults["intercool"], key=key + "i")
@@ -131,9 +135,9 @@ if st.session_state.mode == "Comparison Mode":
     st.markdown("## COMPARISON MODE")
     st.caption("Each case produces enough LOX for a full Falcon 9 load (plus 3% margin), "
                "then pumps it aboard with the plant shut down. Same pad, same tanks.")
-    base = dict(air_mdot=5.0, pressure_ratio=6.0, n_stages=2, intercool=True,
-                                  recovery=0.8, eta_compressor=0.85, eta_separator=0.30,
-                                  liquefier_fom=0.35)
+    base = dict(air_mdot=5.0, inlet_T=300.0, inlet_P=101325.0, pressure_ratio=6.0, n_stages=2,
+                intercool=True, recovery=0.8, eta_compressor=0.85, eta_separator=0.30,
+                liquefier_fom=0.35)
     alt = dict(base, pressure_ratio=10.5, n_stages=3, recovery=0.95, air_mdot=8.0)
     ca, cb = st.columns(2)
     with ca:
@@ -146,19 +150,37 @@ if st.session_state.mode == "Comparison Mode":
     if st.session_state.get("cmp"):
         (pa, ma), (pb, mb) = st.session_state.cmp
         rows = [
-            ("Time to make the load (h)", ma["time_to_fill_h"], mb["time_to_fill_h"], "{:.2f}"),
-            ("Rocket LOX loaded (kg)", ma["rocket_lox"], mb["rocket_lox"], "{:,.0f}"),
-            ("LOX purity (mol O₂)", ma["purity"], mb["purity"], "{:.2%}"),
-            ("Total energy (MWh)", ma["energy_mwh"], mb["energy_mwh"], "{:.2f}"),
-            ("Specific energy (kWh/kg loaded)", ma["specific_energy_kwh"], mb["specific_energy_kwh"], "{:.3f}"),
-            ("Pad 2nd-law efficiency", ma["pad_efficiency"], mb["pad_efficiency"], "{:.1%}"),
-            ("Boil-off loss", ma["boiloff_fraction"], mb["boiloff_fraction"], "{:.2%}"),
-            ("Mass conservation error", ma["mass_closure"], mb["mass_closure"], "{:.1e}"),
-            ("Energy conservation error", ma["energy_closure"], mb["energy_closure"], "{:.1e}"),
+            ("Separator feed pressure (bar)", "feed_pressure_bar", "{:.2f}"),
+            ("Peak compressor discharge T (K)", "discharge_T", "{:.0f}"),
+            ("Tank pressure / temperature", None, "1.01 bar / 90.2 K (saturated LOX)"),
+            ("Time to make the load (h)", "time_to_fill_h", "{:.2f}"),
+            ("Rocket LOX loaded (kg)", "rocket_lox", "{:,.0f}"),
+            ("Rocket LOX volume (m³)", "rocket_lox_volume_m3", "{:.2f}"),
+            ("LOX purity (mol O₂)", "purity", "{:.2%}"),
+            ("Compressor work (MWh)", "W_comp_mwh", "{:.2f}"),
+            ("Separator work (MWh)", "W_sep_mwh", "{:.2f}"),
+            ("Liquefier work (MWh)", "W_liq_mwh", "{:.2f}"),
+            ("Pump work (MWh)", "W_pumps_mwh", "{:.3f}"),
+            ("Total work (MWh)", "energy_mwh", "{:.2f}"),
+            ("Heat rejected to ambient (MWh)", "Q_rej_mwh", "{:.2f}"),
+            ("Heat leaked into tanks (MWh)", "Q_leak_mwh", "{:.3f}"),
+            ("Specific energy (kWh/kg loaded)", "specific_energy_kwh", "{:.3f}"),
+            ("Pad 2nd-law efficiency", "pad_efficiency", "{:.1%}"),
+            ("Boil-off loss", "boiloff_fraction", "{:.2%}"),
+            ("Mass conservation error", "mass_closure", "{:.1e}"),
+            ("Energy conservation error", "energy_closure", "{:.1e}"),
         ]
-        df = pd.DataFrame([(r[0], r[3].format(r[1]), r[3].format(r[2])) for r in rows],
-                          columns=["Metric", "Case A", "Case B"])
-        st.dataframe(df, hide_index=True, use_container_width=True)
+        table = []
+        for label, key_, fmt in rows:
+            if key_ is None:
+                table.append((label, fmt, fmt, "—")); continue
+            va, vb = ma[key_], mb[key_]
+            diff = "—" if "conservation" in label else (fmt.format(vb - va) if fmt != "{:,.0f}" else f"{vb - va:+,.0f}")
+            if diff != "—" and not diff.startswith("-") and not diff.startswith("+"):
+                diff = "+" + diff
+            table.append((label, fmt.format(va), fmt.format(vb), diff))
+        df = pd.DataFrame(table, columns=["Metric", "Case A", "Case B", "B − A"])
+        st.dataframe(df, hide_index=True, width="stretch")
         if not ma["purity"] >= game.ROCKET_GRADE or not mb["purity"] >= game.ROCKET_GRADE:
             st.warning("A case below 99.5% purity would be scrubbed in Mission 04.")
 
@@ -180,7 +202,7 @@ if st.session_state.mode == "Comparison Mode":
                             legend=dict(orientation="h", y=-0.25))
             f.update_xaxes(gridcolor=COL["grid"]); f.update_yaxes(gridcolor=COL["grid"])
             return f
-        g1.plotly_chart(style(fig), use_container_width=True)
+        g1.plotly_chart(style(fig), width="stretch")
 
         bar = go.Figure()
         for key, lab, col in (("E_comp", "Compressor", COL["comp"]), ("E_sep", "Separator", COL["sep"]),
@@ -192,7 +214,7 @@ if st.session_state.mode == "Comparison Mode":
                 vals.append(v / 3.6e9)
             bar.add_bar(x=["Case A", "Case B"], y=vals, name=lab, marker_color=col)
         bar.update_layout(barmode="stack", title="Where the energy went", yaxis_title="MWh")
-        g2.plotly_chart(style(bar), use_container_width=True)
+        g2.plotly_chart(style(bar), width="stretch")
     st.stop()
 
 
@@ -262,16 +284,46 @@ with left:
             new["eta_compressor"] = st.slider("Compressor η_s", 0.6, 0.95, float(c.eta_compressor), 0.01)
             new["eta_separator"] = st.slider("Separator η_II", 0.1, 0.6, float(c.eta_separator), 0.01)
             new["liquefier_fom"] = st.slider("Liquefier FOM", 0.15, 0.6, float(c.liquefier_fom), 0.01)
+    with st.expander("Intake air & tanks", expanded=not locked):
+        if locked:
+            st.caption("Standard day in missions: intake air 300 K, 1.00 atm. Tank heat leaks: "
+                       f"storage {plant.cfg.storage_heat_leak/1e3:.1f} kW, rocket "
+                       f"{plant.cfg.rocket_heat_leak/1e3:.0f} kW.")
+        else:
+            new["inlet_T"] = st.slider("Intake air temperature (K)", 270.0, 320.0, float(c.inlet_T), 1.0)
+            new["inlet_P"] = st.slider("Intake air pressure (atm)", 0.80, 1.05,
+                                       float(c.inlet_P / 101325), 0.01) * 101325
+            q_s = st.slider("Storage tank heat leak (kW)", 0.5, 10.0, plant.cfg.storage_heat_leak / 1e3, 0.5)
+            q_r = st.slider("Rocket tank heat leak (kW)", 10.0, 100.0, plant.cfg.rocket_heat_leak / 1e3, 5.0)
+            m0 = st.slider("Initial LOX in storage (t)", 0.0, 30.0,
+                           float(plant.y0[0] + plant.y0[1]) / 1000, 1.0, disabled=plant.t > 0,
+                           help="Initial tank condition. Can only be set before the clock starts.")
+            if (q_s * 1e3, q_r * 1e3) != (plant.cfg.storage_heat_leak, plant.cfg.rocket_heat_leak):
+                plant.cfg.storage_heat_leak, plant.cfg.rocket_heat_leak = q_s * 1e3, q_r * 1e3
+                st.rerun()
+            if plant.t == 0 and abs(m0 * 1000 - (plant.y0[0] + plant.y0[1])) > 1:
+                plant.set_initial_storage(m0 * 1000)
+                st.rerun()
     with st.expander("Ground support pumps"):
         new["lox_pump_mdot"] = st.slider("LOX pump (kg/s)", 5.0, 40.0, float(c.lox_pump_mdot), 1.0, disabled=finished)
         new["rp1_pump_mdot"] = st.slider("RP-1 pump (kg/s)", 2.0, 20.0, float(c.rp1_pump_mdot), 1.0, disabled=finished)
-    changed = {k: v for k, v in new.items() if getattr(c, k) != v}
+    changed = {k: v for k, v in new.items() if abs(getattr(c, k) - v) > 1e-9}
     if changed:
         plant.set_controls(**changed)
+        T_trip = game.over_temperature(plant)
+        if T_trip:   # enforce the operating limit: the compressor trips offline
+            plant.set_controls(plant_on=False)
+            st.session_state.trip = (f"COMPRESSOR TRIP: discharge would reach {T_trip:.0f} K, above the "
+                                     f"{game.STAGE_T_LIMIT:.0f} K limit. Plant shut down. Add stages or "
+                                     "intercooling, or lower the pressure ratio, then restart.")
+        elif changed.get("plant_on"):
+            st.session_state.trip = None
         st.rerun()
+    if st.session_state.get("trip"):
+        st.error(st.session_state.trip)
 
 with right:
-    tabs = st.tabs(["TANKS", "POWER", "ENERGY", "PURITY"])
+    tabs = st.tabs(["TANKS", "POWER", "WORK", "P & T", "ENERGY BALANCE", "PURITY"])
     t = np.array(plant.history["t"]) / 3600
     Y = np.array(plant.history["y"])
     from loxlab.plant import IDX
@@ -295,7 +347,7 @@ with right:
         fig.add_scatter(x=t, y=Y[:, IDX["rkt_RP1"]] / 1000, name="Rocket RP-1",
                         line=dict(color=COL["rp1"]))
         fig.update_yaxes(title="Mass (t)")
-        st.plotly_chart(style(fig), use_container_width=True)
+        st.plotly_chart(style(fig), width="stretch")
     with tabs[1]:
         log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]
         fig = go.Figure()
@@ -305,7 +357,7 @@ with right:
                         name="LOX production (t/h)", yaxis="y2", line=dict(color=COL["lox"], shape="hv"))
         fig.update_layout(yaxis=dict(title="Power (kW)"),
                           yaxis2=dict(title="Production (t/h)", overlaying="y", side="right", showgrid=False))
-        st.plotly_chart(style(fig), use_container_width=True)
+        st.plotly_chart(style(fig), width="stretch")
     with tabs[2]:
         fig = go.Figure()
         for key, lab, col in (("E_comp", "Compressor", COL["comp"]), ("E_sep", "Separator", COL["sep"]),
@@ -315,8 +367,52 @@ with right:
         fig.add_scatter(x=t, y=(Y[:, IDX["E_pump_lox"]] + Y[:, IDX["E_pump_rp1"]]) / 3.6e9,
                         name="Pumps", stackgroup="e", line=dict(color=COL["pump"], width=0.5))
         fig.update_yaxes(title="Cumulative work (MWh)")
-        st.plotly_chart(style(fig), use_container_width=True)
+        st.plotly_chart(style(fig), width="stretch")
     with tabs[3]:
+        log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]
+        tl = [r["t"] / 3600 for r in log]
+        fig = go.Figure()
+        fig.add_scatter(x=tl, y=[r["T_discharge"] for r in log], name="Compressor peak discharge T",
+                        line=dict(color=COL["comp"], shape="hv"))
+        fig.add_scatter(x=tl, y=[90.19] * len(tl), name="LOX tanks T (saturated)",
+                        line=dict(color=COL["lox"], dash="dash"))
+        fig.add_scatter(x=tl, y=[r["P_feed"] / 1e5 for r in log], name="Separator feed P",
+                        yaxis="y2", line=dict(color=COL["sep"], shape="hv"))
+        fig.add_scatter(x=tl, y=[1.013] * len(tl), name="LOX tanks P (vented)", yaxis="y2",
+                        line=dict(color=COL["rp1"], dash="dash"))
+        fig.add_hline(y=game.STAGE_T_LIMIT, line=dict(color=COL["err"], dash="dot"),
+                      annotation_text="450 K limit", annotation_font_color=COL["err"])
+        fig.update_layout(yaxis=dict(title="Temperature (K)", range=[0, 700]),
+                          yaxis2=dict(title="Pressure (bar)", overlaying="y", side="right",
+                                      showgrid=False, range=[0, 16], tickvals=[0, 4, 8, 12, 16]))
+        st.plotly_chart(style(fig), width="stretch")
+        st.caption("Tanks are vented and saturated, so their pressure and temperature stay at "
+                   "1 atm and 90 K while their mass changes. The plant side changes with your settings.")
+    with tabs[4]:
+        from loxlab import devices as dv
+        s_ = plant.state()
+        y0 = plant.y0
+        W = {"Compressor work": s_["E_comp"], "Separator work": s_["E_sep"],
+             "Liquefier work": s_["E_liq"], "Pump work": s_["E_pump_lox"] + s_["E_pump_rp1"],
+             "Heat leaking into tanks": s_["Q_leak_store"] + s_["Q_leak_rkt"],
+             "Enthalpy of intake air (vs 300 K)": s_["H_air_in"]}
+        H_vap = sum(s_[f"m_boil_{x}"] * dv.vapor_enthalpy(x) for x in ("O2", "N2"))
+        dH_liq = sum((s_[f"store_{x}"] + s_[f"rkt_{x}"] - y0[IDX[f"store_{x}"]] - y0[IDX[f"rkt_{x}"]])
+                     * dv.liquid_enthalpy(x) for x in ("O2", "N2")) + s_["E_pump_rp1"]
+        E_in = sum(W.values())
+        rows_ = [("IN", k, v) for k, v in W.items()]
+        rows_ += [("OUT", "Heat rejected to ambient", s_["Q_rej"]),
+                  ("OUT", "Enthalpy of boiled-off vapor", H_vap),
+                  ("STORED", "Change in tank contents' enthalpy", dH_liq)]
+        E_out = s_["Q_rej"] + H_vap + dH_liq
+        ledger = pd.DataFrame([(a_, b_, f"{v_/3.6e9:,.3f}") for a_, b_, v_ in rows_]
+                              + [("CHECK", "In − (out + stored)", f"{(E_in-E_out)/3.6e9:.2e}")],
+                              columns=["", "Energy ledger since T+0", "MWh"])
+        st.dataframe(ledger, hide_index=True, width="stretch", height=390)
+        st.caption("Enthalpies are measured from gas at 300 K. LOX in the tanks has negative "
+                   "enthalpy: that 'stored cold' is what the liquefier's work bought. Vapor leaving "
+                   "at 90 K also carries negative enthalpy out.")
+    with tabs[5]:
         from loxlab.plant import mole_purity
         sp = [mole_purity(a, b) for a, b in zip(Y[:, IDX["store_O2"]], Y[:, IDX["store_N2"]])]
         rp = [mole_purity(a, b) for a, b in zip(Y[:, IDX["rkt_O2"]], Y[:, IDX["rkt_N2"]])]
@@ -326,7 +422,7 @@ with right:
         fig.add_hline(y=99.5, line=dict(color=COL["warn"], dash="dash"),
                       annotation_text="rocket grade 99.5%", annotation_font_color=COL["warn"])
         fig.update_yaxes(title="O₂ mole fraction (%)")
-        st.plotly_chart(style(fig), use_container_width=True)
+        st.plotly_chart(style(fig), width="stretch")
 
     # live conservation check (validation shown to the player)
     perf = game.performance(plant)
@@ -365,7 +461,7 @@ with p2:
         st.markdown(f'<span class="chip" style="color:{COL["ok"] if go_ else COL["err"]};'
                     f'border-color:{COL["ok"] if go_ else COL["err"]}">'
                     f'{"GO FOR LAUNCH" if go_ else "NO-GO"}</span>', unsafe_allow_html=True)
-        if st.button("🚀 LAUNCH", type="primary", use_container_width=True):
+        if st.button("🚀 LAUNCH", type="primary", width="stretch"):
             if go_:
                 st.session_state.result = dict(kind="launch", ok=True,
                                                delivered=state["rkt_lox_total"])
@@ -388,9 +484,21 @@ with p2:
         perf, rows = game.scorecard(plant, res.get("delivered"),
                                     mission.time_limit_h if mission else None)
         df = pd.DataFrame([(a, b, g or "") for a, b, g in rows], columns=["Metric", "Value", "Grade"])
-        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.dataframe(df, hide_index=True, width="stretch")
         st.caption("Pad efficiency = minimum (reversible) work for the LOX you delivered ÷ "
                    "actual work spent. It penalizes device losses, boil-off and overproduction.")
+
+
+with st.expander("MODELING ASSUMPTIONS"):
+    st.markdown("""
+- **Air** is an ideal gas with constant specific heats (Sonntag Table A.5), 21% O₂ / 79% N₂ (argon lumped with N₂).
+- **Compressor:** adiabatic stages, equal pressure ratio and isentropic efficiency; intercoolers and aftercooler return gas to 300 K. KE and PE neglected everywhere.
+- **Separator (SSSF):** warm, isothermal black box. Minimum work from the ideal-gas entropy of mixing ÷ 2nd-law efficiency. *Purity vs. feed pressure is an assumed curve for game balance, not separation physics.*
+- **Liquefier (SSSF):** minimum work = exergy change from gas at 300 K, 1 atm to saturated liquid, from c_p, T_sat and h_fg only (matches real-fluid CoolProp data within 0.1% for O₂) ÷ figure of merit.
+- **Tanks (transient CVs):** vented at 1 atm, well mixed, saturated. Heat leak boils liquid at Q/h_fg; pump work flashes an equal energy's worth of LOX.
+- **Pumps (SSSF):** incompressible, W = ṁ·v·ΔP/η. RP-1 is incompressible at 810 kg/m³.
+- Hardware is scaled for play: 30 t storage, 20 t rocket LOX, 8.5 t RP-1.
+""")
 
 
 # ---------------------------------------------------------------------------

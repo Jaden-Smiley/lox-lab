@@ -87,40 +87,40 @@
       {
         "lead_min": 10,
         "rocket_lox_at_T0": 11837.986562508528,
-        "boiled_total_kg": 195.80987115097562,
-        "storage_left": 9966.203566340351,
+        "boiled_total_kg": 195.8098711509756,
+        "storage_left": 9966.203566340335,
         "filled": false
       },
       {
         "lead_min": 20,
-        "rocket_lox_at_T0": 20000.00264879692,
-        "boiled_total_kg": 351.31914889164176,
-        "storage_left": 1648.6782023113058,
+        "rocket_lox_at_T0": 20000.004707064214,
+        "boiled_total_kg": 351.31915253348217,
+        "storage_left": 1648.6761404021815,
         "filled": true
       },
       {
         "lead_min": 30,
-        "rocket_lox_at_T0": 20000.001628478738,
-        "boiled_total_kg": 492.3867809516333,
-        "storage_left": 1507.6115905695065,
+        "rocket_lox_at_T0": 20000.0035495953,
+        "boiled_total_kg": 492.38678435080266,
+        "storage_left": 1507.609666053816,
         "filled": true
       },
       {
         "lead_min": 45,
-        "rocket_lox_at_T0": 20000.004722130787,
-        "boiled_total_kg": 703.9882372234256,
-        "storage_left": 1296.0070406457733,
+        "rocket_lox_at_T0": 20000.000261081786,
+        "boiled_total_kg": 703.9882293301696,
+        "storage_left": 1296.011509587994,
         "filled": true
       },
       {
         "lead_min": 60,
-        "rocket_lox_at_T0": 20000.000595584188,
-        "boiled_total_kg": 915.5896807199986,
-        "storage_left": 1084.4097236958016,
+        "rocket_lox_at_T0": 20000.002629528386,
+        "boiled_total_kg": 915.5896843188019,
+        "storage_left": 1084.407686152815,
         "filled": true
       }
     ],
-    "boiloff_per_extra_min_kg": 14.10676329570892,
+    "boiloff_per_extra_min_kg": 14.106763294632993,
     "rocket_boiloff_kgps": 0.2346316283435007,
     "hold_without_topoff_min": 14.206666666666667,
     "storage_insulation": [
@@ -147,8 +147,8 @@
     ]
   },
   "validation": {
-    "max_mass_err": 1.6072280482451266e-14,
-    "max_energy_err": 1.0316265915617833e-14,
+    "max_mass_err": 1.7126200514087432e-14,
+    "max_energy_err": 9.943388834330438e-15,
     "rtol": [
       0.001,
       0.0001,
@@ -159,13 +159,13 @@
       1e-09
     ],
     "conv_err": [
-      0.0009139016836439562,
-      0.00024536703322628194,
-      8.255260079152782e-05,
-      6.597582485576931e-06,
-      2.0207640215484524e-07,
-      3.115763300202855e-08,
-      5.179171199985744e-08
+      0.0009139014838465401,
+      0.0006543681173106983,
+      1.8952847334273083e-05,
+      3.960642995072004e-06,
+      1.5748457723281602e-08,
+      9.461914007043509e-08,
+      2.613284448420433e-08
     ],
     "liquefier": {
       "O2": {

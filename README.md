@@ -47,13 +47,15 @@ A mission-control dashboard with a main menu of three modes:
 
 - **Mission Mode** runs four missions. Device efficiencies are fixed hardware here, so the player wins by operating the plant well, not by maxing out sliders.
   1. *First Light*: bring the plant online and make 5 t of LOX.
-  2. *Rocket Grade*: make 10 t at ≥ 99.5% O₂. That needs a pressure ratio of about 10.3, which means more compressor stages.
+  2. *Rocket Grade*: make 10 t at ≥ 99.5% O₂. That needs a pressure ratio of about 10.25, which means more compressor stages.
   3. *Lean Machine*: make 10 t at ≥ 90% on a 9.0 MWh energy budget. The default settings use 9.5 MWh.
   4. *Launch Window*: fill Falcon 9 with rocket-grade LOX and RP-1, then launch before T+10 h. Go/no-go checks scrub a bad launch, and the flight tank boils off about 0.24 kg/s while it waits.
-- **Free Play** has no objectives and unlocks every device efficiency.
-- **Comparison Mode** runs two plant configurations through the same "make a full load, then pump it aboard" scenario. It compares time, energy, efficiency, boil-off and conservation error side by side.
+- **Free Play** has no objectives and unlocks device efficiencies, intake air temperature and pressure, tank heat-leak rates and the initial LOX in storage.
+- **Comparison Mode** runs two plant configurations through the same "make a full load, then pump it aboard" scenario. It shows differences in pressure, temperature, mass, volume, work, heat, efficiency, boil-off and conservation error side by side.
 
-**Scoring is engineering-based.** The headline metric is pad 2nd-law efficiency: the minimum (reversible) work for the LOX actually delivered, divided by the work actually spent. It penalizes device losses, boil-off and overproduction. Boil-off fraction and time used are graded too. Warnings fire for compressor discharge above 450 K, a starved LOX pump, a full storage tank throttling the plant, and off-spec purity. A live conservation check is shown on screen.
+Chart tabs show tank masses, power, cumulative work by device, pressure and temperature histories, purity, and a live **energy ledger** (energy in, out and stored, with its closure error). The schematic labels every SSSF device and transient control volume, and a Modeling Assumptions panel explains the model in the app.
+
+**Scoring is engineering-based.** The headline metric is pad 2nd-law efficiency: the minimum (reversible) work for the LOX actually delivered, divided by the work actually spent. It penalizes device losses, boil-off and overproduction. Boil-off fraction and time used are graded too. The compressor **trips offline** if a stage would discharge above 450 K. Warnings fire for a starved LOX pump, a full storage tank throttling the plant, and off-spec purity. A live conservation check is shown on screen.
 
 **Molecules.** The schematic draws the gas streams as moving molecules (blue O₂, gray N₂) in their real proportions. The product stream gets visibly bluer as purity rises, and the vent carries mostly nitrogen.
 
@@ -84,6 +86,8 @@ tests/                 pytest
 
 ```
 pip install -r requirements.txt
-python -m pytest -q        # validation suite
+python -m pytest -q        # validation suite + app tests driving every mode
 streamlit run app.py       # the game, opens in your browser (or double-click run.bat on Windows)
 ```
+
+Package versions in `requirements.txt` are pinned to the versions tested. When deploying on Streamlit Community Cloud, choose Python 3.13 under Advanced settings.

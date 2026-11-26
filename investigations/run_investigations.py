@@ -91,7 +91,7 @@ def inv1():
                 color="white", arrowprops=dict(arrowstyle="-", lw=0.8, color="white"))
     ax.set_ylim(0, 1.3)
     ax.set_title(f"1 · Energy is lowest at PR ≈ {PRs[i_min]:.0f}, "
-                 f"but rocket grade needs {pr_spec:.1f}")
+                 f"but rocket grade needs {pr_spec:.2f}")
     fig.savefig(os.path.join(FIG, "inv1_pressure_ratio.png")); plt.close(fig)
 
     at = lambda p: specific(air_mdot=1.0, pressure_ratio=p, n_stages=3, recovery=0.8)
