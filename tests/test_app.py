@@ -129,3 +129,14 @@ def test_missions_02_and_03_are_winnable():
     p = Plant(controls=Controls())
     _run_until(p, lambda s: s["store_total"] >= 10_000, 8)
     assert not all(ok for _, ok in game.objectives("lean_machine", p))
+
+
+def test_new_player_guidance():
+    at = fresh()
+    assert any("HOW LOX LAB WORKS" in e.label for e in at.expander)
+    assert any("Turn the plant on" in i.value for i in at.info)
+    button(at, "⚡ Turn the plant on").click().run()
+    assert at.session_state.plant.controls.plant_on
+    assert any("Start the clock" in i.value for i in at.info)
+    tick(at)
+    assert any("collecting in storage" in i.value for i in at.info)

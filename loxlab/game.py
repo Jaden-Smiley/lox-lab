@@ -220,3 +220,49 @@ def over_temperature(plant):
     if plant.controls.plant_on and comp and max(comp["stage_T_out"]) > STAGE_T_LIMIT:
         return max(comp["stage_T_out"])
     return None
+
+
+# ---------------------------------------------------------------------------
+def next_step(mission_key, plant, running):
+    """One plain-language hint telling a new player what to do next."""
+    s, c, cfg = plant.state(), plant.controls, plant.cfg
+    f = s["flows"]
+    store, rkt = s["store_total"], s["rkt_lox_total"]
+    if not c.plant_on and store < 1 and rkt < 1:
+        return "Turn the plant on to start making LOX from air (button below, or the **Plant** switch under Plant Controls)."
+    if not running and plant.t == 0:
+        return ("Start the clock (button below, or **▶ RUN** in the sidebar). Use the **Time warp** slider to "
+                "speed up, or **⏭ Step one tick** for small jumps.")
+    if mission_key is None:
+        return ("No objectives here. Change one setting at a time and watch the charts: "
+                "pressure ratio vs. purity, stages vs. compressor temperature, loading time vs. boil-off.")
+    pur = s["product_purity"]
+    if mission_key == "first_light":
+        return (f"LOX is collecting in storage ({store:,.0f} of 5,000 kg). Raise **Air flow** to make it faster.")
+    if mission_key == "rocket_grade":
+        if c.plant_on and pur < ROCKET_GRADE:
+            return (f"Your oxygen is {pur:.1%} pure; flight needs 99.5%. Raise the **Pressure ratio** to about "
+                    "10.3 and use **3 stages** so the compressor stays under 450 K.")
+        if store > 1 and s["store_purity"] < ROCKET_GRADE:
+            return ("The tank was diluted by early, lower-purity LOX. Keep making rocket-grade LOX "
+                    "until the tank's average climbs back over 99.5%.")
+        return f"Rocket-grade LOX is flowing. Keep going until storage holds 10,000 kg ({store:,.0f} now)."
+    if mission_key == "lean_machine":
+        return (f"Energy used: {s['E_total']/3.6e9:.2f} of 9.0 MWh. Purity only needs 90%, so try a lower "
+                "**Pressure ratio** (~5), **3 stages** and higher **O₂ recovery**.")
+    if mission_key == "launch_window":
+        need = cfg.rocket_lox_capacity * 1.03
+        if all(ok for _, ok in launch_checks(plant)):
+            return "Everything is GO. Press **🚀 LAUNCH** before the tank boils below 99% full."
+        if c.plant_on and pur < ROCKET_GRADE:
+            return ("First make rocket-grade LOX: raise the **Pressure ratio** to about 10.3 with **3 stages**. "
+                    "Switch on the **RP-1 pump** any time; kerosene doesn't boil off.")
+        if store + rkt < need and not c.lox_pump_on:
+            return (f"Build up at least {need:,.0f} kg of rocket-grade LOX in storage ({store:,.0f} now). "
+                    "Don't start loading yet: the rocket's tank boils off 0.24 kg/s.")
+        if not c.lox_pump_on:
+            return ("Storage has enough. Turn on the **LOX pump**; a full load takes about 17 minutes. "
+                    "Use small time steps now.")
+        return (f"Loading: rocket LOX tank {rkt / cfg.rocket_lox_capacity:.0%} full. "
+                "Launch as soon as every check turns green.")
+    return ""
