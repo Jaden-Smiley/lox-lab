@@ -60,7 +60,10 @@ def new_plant():
 def apply_control(name, scale=1.0):
     """on_change callback: push one widget's value into the plant, enforce limits."""
     plant = st.session_state.plant
-    v = st.session_state[f"ctl_{name}"]
+    key = f"ctl_{name}"
+    if key not in st.session_state:   # a level switch in the same update already reset the controls
+        return
+    v = st.session_state[key]
     plant.set_controls(**{name: v * scale if scale != 1.0 else v})
     T_trip = game.over_temperature(plant)
     if T_trip:   # enforce the operating limit: the compressor trips offline
@@ -79,6 +82,8 @@ def turn_plant_on():
 
 
 def apply_tanks():
+    if not all(k in st.session_state for k in ("cfg_q_s", "cfg_q_r", "cfg_m0")):
+        return
     plant = st.session_state.plant
     plant.cfg.storage_heat_leak = st.session_state.cfg_q_s * 1e3
     plant.cfg.rocket_heat_leak = st.session_state.cfg_q_r * 1e3
@@ -153,17 +158,17 @@ with st.sidebar:
 def case_controls(label, defaults, key):
     st.markdown(f'<div class="panel-title">{label}</div>', unsafe_allow_html=True)
     d = {}
-    d["air_mdot"] = st.slider("Air flow (kg/s)", 1.0, 10.0, defaults["air_mdot"], 0.5, key=key + "m")
+    d["air_mdot"] = st.slider("Air mass flow ṁ (kg/s)", 1.0, 10.0, defaults["air_mdot"], 0.5, key=key + "m")
     d["inlet_T"] = st.slider("Intake air temperature (K)", 270.0, 320.0, defaults["inlet_T"], 1.0, key=key + "T")
     d["inlet_P"] = st.slider("Intake air pressure (atm)", 0.80, 1.05, defaults["inlet_P"] / 101325, 0.01,
                              key=key + "P") * 101325
-    d["pressure_ratio"] = st.slider("Pressure ratio", 2.0, 14.0, defaults["pressure_ratio"], 0.1, key=key + "p")
+    d["pressure_ratio"] = st.slider("Pressure ratio P₂/P₁", 2.0, 14.0, defaults["pressure_ratio"], 0.1, key=key + "p")
     d["n_stages"] = st.slider("Compressor stages", 1, 4, defaults["n_stages"], key=key + "n")
     d["intercool"] = st.checkbox("Intercooling", defaults["intercool"], key=key + "i")
-    d["recovery"] = st.slider("O₂ recovery", 0.4, 0.95, defaults["recovery"], 0.05, key=key + "r")
-    d["eta_compressor"] = st.slider("Compressor η_s", 0.6, 0.95, defaults["eta_compressor"], 0.01, key=key + "e")
-    d["eta_separator"] = st.slider("Separator η_II", 0.1, 0.6, defaults["eta_separator"], 0.01, key=key + "s")
-    d["liquefier_fom"] = st.slider("Liquefier FOM", 0.15, 0.6, defaults["liquefier_fom"], 0.01, key=key + "f")
+    d["recovery"] = st.slider("Oxygen captured", 0.4, 0.95, defaults["recovery"], 0.05, key=key + "r")
+    d["eta_compressor"] = st.slider("Compressor isentropic efficiency", 0.6, 0.95, defaults["eta_compressor"], 0.01, key=key + "e")
+    d["eta_separator"] = st.slider("Separator efficiency (ideal ÷ actual)", 0.1, 0.6, defaults["eta_separator"], 0.01, key=key + "s")
+    d["liquefier_fom"] = st.slider("Liquefier efficiency (ideal ÷ actual)", 0.15, 0.6, defaults["liquefier_fom"], 0.01, key=key + "f")
     return d
 
 
@@ -201,7 +206,7 @@ if st.session_state.mode == "Comparison Mode":
             ("Heat rejected to ambient (MWh)", "Q_rej_mwh", "{:.2f}"),
             ("Heat leaked into tanks (MWh)", "Q_leak_mwh", "{:.3f}"),
             ("Specific energy (kWh/kg loaded)", "specific_energy_kwh", "{:.3f}"),
-            ("Pad 2nd-law efficiency", "pad_efficiency", "{:.1%}"),
+            ("Efficiency (ideal ÷ actual work)", "pad_efficiency", "{:.1%}"),
             ("Boil-off loss", "boiloff_fraction", "{:.2%}"),
             ("Mass conservation error", "mass_closure", "{:.1e}"),
             ("Energy conservation error", "energy_closure", "{:.1e}"),
@@ -319,16 +324,16 @@ def dashboard():
     # ---------------------------------------------------------------------------
     with st.expander("👋 NEW HERE? HOW LOX LAB WORKS", expanded=(plant.t == 0 and not finished)):
         st.markdown("""
-    **You run the oxygen plant at a Falcon 9 launch pad.** Rockets burn liquid oxygen (LOX), and LOX is made from plain air. Your job is to make it, store it and load it onto the rocket, using as little energy and losing as little to boil-off as you can.
+**You run the liquid-oxygen plant at a Falcon 9 launch pad.** Rockets burn **LOX** (liquid oxygen) with **RP-1** (kerosene). Kerosene arrives by truck, but LOX has to be made from air. Make it, store it and load it, using as little work as you can.
 
-    **How the plant works (follow the diagram left to right):**
-    1. **Air intake → Compressor** squeezes air. A higher pressure ratio gives purer oxygen but costs more work and heats the gas (stay under 450 K or it trips).
-    2. **Separator** splits the air into oxygen (blue dots) and nitrogen (gray dots, vented out the top).
-    3. **Liquefier** chills the oxygen to −183 °C (90 K) so it becomes liquid. This is the most energy-hungry step.
-    4. **LOX storage → LOX pump → Falcon 9.** Liquid sitting in a tank slowly boils away, especially in the rocket's thin tank. The **RP-1 pump** loads kerosene fuel.
+**Follow the diagram left to right. The circled numbers are state points, listed in the THERMO VIEW tab with T, P, h and s:**
+1. **Compressor** (① → ②): raises the air's pressure. Work in = ṁ (h₂ − h₁). Squeezing harder heats the air; above 450 K it trips. Coolers bring it back to 300 K (③).
+2. **Separator** (③ → ④): splits air into oxygen (blue dots) and nitrogen (gray, vented). Higher pressure gives purer oxygen.
+3. **Liquefier** (④ → ⑤): a refrigerator that removes h₄ − h₅ ≈ 400 kJ/kg, cooling the oxygen to 90 K and condensing it. It uses the most work.
+4. **Tanks** (⑤ → ⑥): storage and the rocket are *transient* control volumes. Their mass changes, dm/dt = ṁ_in − ṁ_out, and heat leaking in boils LOX away at Q̇/h_fg.
 
-    **How to play:** pick a mission in the sidebar, flip the **Plant** switch on, press **▶ RUN** to start the clock, then adjust the sliders and watch the numbers. Meet every objective before the time limit. You're graded on real engineering metrics: second-law efficiency, boil-off and time.
-    """)
+**How to play:** pick a mission in the sidebar, turn the plant on, start the clock, and adjust the controls. Each mission teaches one idea from the course. You're graded on efficiency (the minimum possible work divided by the work you used), boil-off and time.
+""")
 
     with st.container(border=True):
         mc1, mc2 = st.columns([1.35, 1])
@@ -338,6 +343,9 @@ def dashboard():
                 st.markdown(f'<div class="panel-title">YOUR MISSION · {fmt_clock(left_s).replace("T+ ", "")} LEFT</div>',
                             unsafe_allow_html=True)
                 st.markdown(f"#### {mission.title.split('· ')[-1].title()}")
+                if mission.concept:
+                    st.markdown(f'<span class="chip" style="color:#38bdf8;border-color:#38bdf8">'
+                                f'CONCEPT · {mission.concept}</span>', unsafe_allow_html=True)
                 st.write(mission.briefing)
                 for desc, ok in game.objectives(mission.key, plant):
                     col = COL["ok"] if ok else "#c8d3e3"
@@ -391,7 +399,7 @@ def dashboard():
                                             mission.time_limit_h if mission else None)
                 df = pd.DataFrame([(a_, b_, g_ or "") for a_, b_, g_ in rows], columns=["Metric", "Value", "Grade"])
                 st.dataframe(df, hide_index=True, width="stretch")
-                st.caption("Pad efficiency = minimum (reversible) work for the LOX you delivered ÷ "
+                st.caption("Efficiency = minimum possible work for the LOX you delivered ÷ "
                            "actual work spent. It penalizes device losses, boil-off and overproduction. "
                            "Press ⟲ RESET to try again.")
 
@@ -430,50 +438,61 @@ def dashboard():
                 st.session_state[key] = v / scale if scale != 1.0 else v
             return widget(label, key=key, on_change=apply_control, args=(name, scale), **kw)
 
-        t1, t2, t3 = st.columns(3)
-        ctl(t1.toggle, "Plant", "plant_on", disabled=finished)
-        ctl(t2.toggle, "LOX pump", "lox_pump_on", disabled=finished)
-        ctl(t3.toggle, "RP-1 pump", "rp1_pump_on", disabled=finished)
+        t1 = t2 = t3 = st
+        ctl(t1.toggle, "Plant", "plant_on", disabled=finished,
+            help="Runs the compressor, separator and liquefier.")
+        ctl(t2.toggle, "LOX pump", "lox_pump_on", disabled=finished,
+            help="Pumps liquid oxygen from the storage tank into the rocket.")
+        ctl(t3.toggle, "Kerosene pump", "rp1_pump_on", disabled=finished,
+            help="Loads RP-1 kerosene fuel into the rocket. Kerosene doesn't boil off.")
         with st.expander("Compressor", expanded=True):
-            ctl(st.slider, "Air flow (kg/s)", "air_mdot", min_value=1.0, max_value=10.0, step=0.5, disabled=finished)
-            ctl(st.slider, "Pressure ratio", "pressure_ratio", min_value=2.0, max_value=14.0, step=0.1, disabled=finished)
+            ctl(st.slider, "Air mass flow ṁ (kg/s)", "air_mdot", min_value=1.0, max_value=10.0, step=0.5,
+                disabled=finished, help="More air means more LOX per hour, and proportionally more work.")
+            ctl(st.slider, "Pressure ratio P₂/P₁", "pressure_ratio", min_value=2.0, max_value=14.0, step=0.1,
+                disabled=finished, help="Higher pressure gives purer oxygen in the separator, but more "
+                "work and a hotter discharge: T₂s = T₁ (P₂/P₁)^((k−1)/k).")
             cc1, cc2 = st.columns(2)
-            ctl(cc1.number_input, "Stages", "n_stages", min_value=1, max_value=4, step=1, disabled=finished)
-            ctl(cc2.checkbox, "Intercooling", "intercool", disabled=finished)
-        with st.expander("Separator & liquefier", expanded=True):
-            ctl(st.slider, "O₂ recovery", "recovery", min_value=0.4, max_value=0.95, step=0.05, disabled=finished)
-            if locked:
-                st.caption(f"Hardware (fixed in missions): compressor η_s {c.eta_compressor:.2f} · "
-                           f"separator η_II {c.eta_separator:.2f} · liquefier FOM {c.liquefier_fom:.2f}")
-            else:
-                ctl(st.slider, "Compressor η_s", "eta_compressor", min_value=0.6, max_value=0.95, step=0.01)
-                ctl(st.slider, "Separator η_II", "eta_separator", min_value=0.1, max_value=0.6, step=0.01)
-                ctl(st.slider, "Liquefier FOM", "liquefier_fom", min_value=0.15, max_value=0.6, step=0.01)
-        with st.expander("Intake air & tanks", expanded=not locked):
-            if locked:
-                st.caption("Standard day in missions: intake air 300 K, 1.00 atm. Tank heat leaks: "
-                           f"storage {plant.cfg.storage_heat_leak/1e3:.1f} kW, rocket "
-                           f"{plant.cfg.rocket_heat_leak/1e3:.0f} kW.")
-            else:
+            ctl(cc1.number_input, "Compressor stages", "n_stages", min_value=1, max_value=4, step=1,
+                disabled=finished, help="Splits the pressure ratio evenly between stages.")
+            ctl(cc2.checkbox, "Intercooling", "intercool", disabled=finished,
+                help="Cools the air back to 300 K at constant pressure between stages, so each "
+                "stage starts cold. Less work, lower temperatures.")
+        with st.expander("Separator", expanded=True):
+            ctl(st.slider, "Oxygen captured (fraction of O₂ in the air)", "recovery", min_value=0.4,
+                max_value=0.95, step=0.05, disabled=finished,
+                help="Capturing more of the oxygen means less air to compress per kg of LOX.")
+        if locked:
+            st.caption(f"Fixed equipment in missions: compressor isentropic efficiency {c.eta_compressor:.2f}; "
+                       f"separator and liquefier use {c.eta_separator:.0%} and {c.liquefier_fom:.0%} efficiency, "
+                       "meaning actual work = ideal work ÷ efficiency. "
+                       "Intake air 300 K, 1 atm.")
+        else:
+            with st.expander("Advanced (equipment, intake air, tanks)"):
+                ctl(st.slider, "Compressor isentropic efficiency η", "eta_compressor", min_value=0.6,
+                    max_value=0.95, step=0.01, help="η = (h₂s − h₁)/(h₂ − h₁)")
+                ctl(st.slider, "Separator efficiency (ideal ÷ actual work)", "eta_separator",
+                    min_value=0.1, max_value=0.6, step=0.01)
+                ctl(st.slider, "Liquefier efficiency (ideal ÷ actual work)", "liquefier_fom",
+                    min_value=0.15, max_value=0.6, step=0.01)
                 ctl(st.slider, "Intake air temperature (K)", "inlet_T", min_value=270.0, max_value=320.0, step=1.0)
                 ctl(st.slider, "Intake air pressure (atm)", "inlet_P", scale=101325.0,
                     min_value=0.80, max_value=1.05, step=0.01)
                 st.session_state.setdefault("cfg_q_s", plant.cfg.storage_heat_leak / 1e3)
                 st.session_state.setdefault("cfg_q_r", plant.cfg.rocket_heat_leak / 1e3)
                 st.session_state.setdefault("cfg_m0", float(plant.y0[0] + plant.y0[1]) / 1000)
-                st.slider("Storage tank heat leak (kW)", 0.5, 10.0, step=0.5, key="cfg_q_s", on_change=apply_tanks)
-                st.slider("Rocket tank heat leak (kW)", 10.0, 100.0, step=5.0, key="cfg_q_r", on_change=apply_tanks)
+                st.slider("Heat leak into storage tank (kW)", 0.5, 10.0, step=0.5, key="cfg_q_s", on_change=apply_tanks)
+                st.slider("Heat leak into rocket tank (kW)", 10.0, 100.0, step=5.0, key="cfg_q_r", on_change=apply_tanks)
                 st.slider("Initial LOX in storage (t)", 0.0, 30.0, step=1.0, key="cfg_m0", on_change=apply_tanks,
                           disabled=plant.t > 0,
                           help="Initial tank condition. Can only be set before the clock starts.")
-        with st.expander("Ground support pumps"):
+        with st.expander("Pump flow rates"):
             ctl(st.slider, "LOX pump (kg/s)", "lox_pump_mdot", min_value=5.0, max_value=40.0, step=1.0, disabled=finished)
-            ctl(st.slider, "RP-1 pump (kg/s)", "rp1_pump_mdot", min_value=2.0, max_value=20.0, step=1.0, disabled=finished)
+            ctl(st.slider, "Kerosene pump (kg/s)", "rp1_pump_mdot", min_value=2.0, max_value=20.0, step=1.0, disabled=finished)
         if st.session_state.get("trip"):
             st.error(st.session_state.trip)
 
     with right:
-        tabs = st.tabs(["TANKS", "POWER", "WORK", "P & T", "ENERGY BALANCE", "PURITY"])
+        tabs = st.tabs(["THERMO VIEW", "T–s DIAGRAM", "TANKS", "P & T vs TIME", "ENERGY BALANCE", "PURITY"])
         t = np.array(plant.history["t"]) / 3600
         Y = np.array(plant.history["y"])
         from loxlab.plant import IDX
@@ -489,6 +508,83 @@ def dashboard():
             return fig
 
         with tabs[0]:
+            from loxlab import states as sts
+            rows_ = sts.state_table(plant)
+            tbl = pd.DataFrame([{
+                "#": str(r["n"]), "State": r["name"],
+                "T (K)": f"{r['T']:.0f}", "P (bar)": f"{r['P']/1e5:.2f}",
+                "h (kJ/kg)": f"{r['h']:.1f}", "s (kJ/kg·K)": f"{r['s']:.3f}",
+                "ṁ (kg/s)": f"{r['m']:.2f}"} for r in rows_])
+            st.dataframe(tbl, hide_index=True, width="stretch", height=300)
+            st.caption("Ideal gas, constant c_p (Table A.5). h is set to 301.2 kJ/kg for any gas at 300 K "
+                       "(c_p,air × 300 K, close to Table A.7), so h = 301.2 + c_p(T − 300). s is measured "
+                       "from 300 K and 1 atm. Shown for your current settings, even with the plant off.")
+            b = sts.device_balances(plant)
+            cb, sb, lb = b["compressor"], b["separator"], b["liquefier"]
+            s1 = cb["stage1"]
+            T_L = rows_[4]["T"]
+            st.markdown(f"""
+**Steady-flow energy equation for each device: Q̇ − Ẇ = ṁ (h_out − h_in)**
+
+**Compressor, stage 1 of {cb['n']}** (adiabatic): stage pressure ratio r = {s1['r']:.2f}
+- Isentropic exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = **{s1['T2s']:.0f} K**
+- Actual exit: T₂ = T₁ + (T₂s − T₁)/η = **{s1['T2']:.0f} K**
+- Work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = **{s1['w']:.1f} kJ/kg**
+- Entropy rises, s₂ − s₁ = **{s1['s_gen']:.3f} kJ/kg·K** > 0: the irreversibility that costs extra work.
+- All stages: Ẇ_in = **{cb['W']/1e3:,.0f} kW**; coolers reject Q̇ = **{cb['Q_out']/1e3:,.0f} kW** to bring the air back to 300 K.
+
+**Separator** (300 K in and out, so h_in = h_out for an ideal gas): it still needs Ẇ = **{sb['W']/1e3:,.0f} kW** to un-mix the air. That work leaves as heat.
+
+**Liquefier** (a refrigerator): q_L = h₄ − h₅ = **{lb['q_removed']:.0f} kJ/kg** removed, w = **{lb['w']:,.0f} kJ/kg** of work,
+so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = **{T_L/(300-T_L):.2f}**.
+
+**Tanks** (transient): boil-off ṁ = Q̇_leak/h_fg = {plant.cfg.rocket_heat_leak/1e3:.0f} kW ÷ 213 kJ/kg = **{plant.cfg.rocket_heat_leak/213.1e3:.2f} kg/s** from the rocket tank.
+""")
+        with tabs[1]:
+            from plotly.subplots import make_subplots
+            from loxlab import states as sts
+            ts = sts.ts_paths(plant)
+            fig = make_subplots(rows=1, cols=2, subplot_titles=("Compressor (air)", "Liquefier (oxygen at 1 atm)"))
+            for name, pts in ts["isobars"].items():
+                fig.add_scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], mode="lines",
+                                line=dict(color="#475569", dash="dot", width=1), name=f"isobar {name}",
+                                showlegend=False, row=1, col=1)
+            for i, ((sa, ta), (sb_, tb)) in enumerate(ts["ideal"]):
+                fig.add_scatter(x=[sa, sb_], y=[ta, tb], mode="lines", line=dict(color="#94a3b8", dash="dash"),
+                                name="isentropic (ideal)", showlegend=(i == 0), row=1, col=1)
+            for i, ((sa, ta), (sb_, tb)) in enumerate(ts["actual"]):
+                fig.add_scatter(x=[sa, sb_], y=[ta, tb], mode="lines+markers", line=dict(color=COL["comp"], width=3),
+                                name="actual compression", showlegend=(i == 0), row=1, col=1)
+            for i, pts in enumerate(ts["coolers"]):
+                fig.add_scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], mode="lines",
+                                line=dict(color=COL["lox"], width=2), name="cooling at constant P",
+                                showlegend=(i == 0), row=1, col=1)
+            fig.add_hline(y=game.STAGE_T_LIMIT, line=dict(color=COL["err"], dash="dot"), row=1, col=1,
+                          annotation_text="450 K trip", annotation_font_color=COL["err"],
+                          annotation_position="top left")
+            first, last = ts["actual"][0][0], ts["coolers"][-1][-1]
+            fig.add_annotation(x=first[0], y=first[1], text="①", showarrow=False, yshift=-14, row=1, col=1)
+            fig.add_annotation(x=ts["actual"][-1][1][0], y=ts["actual"][-1][1][1], text="②",
+                               showarrow=False, yshift=12, row=1, col=1)
+            fig.add_annotation(x=last[0], y=last[1], text="③", showarrow=False, yshift=-14, row=1, col=1)
+            fig.add_scatter(x=[p[0] for p in ts["o2_cool"]], y=[p[1] for p in ts["o2_cool"]], mode="lines",
+                            line=dict(color=COL["lox"], width=3), name="cool gas to 90 K", row=1, col=2)
+            fig.add_scatter(x=[p[0] for p in ts["o2_condense"]], y=[p[1] for p in ts["o2_condense"]],
+                            mode="lines", line=dict(color=COL["rkt"], width=3), name="condense at 90 K", row=1, col=2)
+            fig.add_annotation(x=ts["o2_cool"][0][0], y=ts["o2_cool"][0][1], text="④", showarrow=False,
+                               yshift=12, row=1, col=2)
+            fig.add_annotation(x=ts["o2_condense"][1][0], y=ts["o2_condense"][1][1], text="⑤",
+                               showarrow=False, yshift=-14, row=1, col=2)
+            style(fig)
+            fig.update_xaxes(title_text="s (kJ/kg·K)")
+            fig.update_yaxes(title_text="T (K)", col=1)
+            fig.update_layout(height=360)
+            st.plotly_chart(fig, width="stretch")
+            st.caption("Left: each stage climbs from the cold isobar toward higher pressure. The dashed line is the "
+                       "ideal (isentropic) stage; the actual one ends hotter and to the right (entropy generated). "
+                       "Intercooling drops back to 300 K along an isobar. Right: the area under the curve is the "
+                       "heat removed; condensing at 90 K moves furthest in s.")
+        with tabs[2]:
             fig = go.Figure()
             fig.add_scatter(x=t, y=(Y[:, IDX["store_O2"]] + Y[:, IDX["store_N2"]]) / 1000,
                             name="Storage LOX", line=dict(color=COL["lox"]))
@@ -497,26 +593,6 @@ def dashboard():
             fig.add_scatter(x=t, y=Y[:, IDX["rkt_RP1"]] / 1000, name="Rocket RP-1",
                             line=dict(color=COL["rp1"]))
             fig.update_yaxes(title="Mass (t)")
-            st.plotly_chart(style(fig), width="stretch")
-        with tabs[1]:
-            log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]
-            fig = go.Figure()
-            fig.add_scatter(x=[r["t"] / 3600 for r in log], y=[r["power_total"] / 1e3 for r in log],
-                            name="Total power", line=dict(color=COL["comp"], shape="hv"))
-            fig.add_scatter(x=[r["t"] / 3600 for r in log], y=[r["production"] * 3600 / 1000 for r in log],
-                            name="LOX production (t/h)", yaxis="y2", line=dict(color=COL["lox"], shape="hv"))
-            fig.update_layout(yaxis=dict(title="Power (kW)"),
-                              yaxis2=dict(title="Production (t/h)", overlaying="y", side="right", showgrid=False))
-            st.plotly_chart(style(fig), width="stretch")
-        with tabs[2]:
-            fig = go.Figure()
-            for key, lab, col in (("E_comp", "Compressor", COL["comp"]), ("E_sep", "Separator", COL["sep"]),
-                                  ("E_liq", "Liquefier", COL["liq"])):
-                fig.add_scatter(x=t, y=Y[:, IDX[key]] / 3.6e9, name=lab, stackgroup="e",
-                                line=dict(color=col, width=0.5))
-            fig.add_scatter(x=t, y=(Y[:, IDX["E_pump_lox"]] + Y[:, IDX["E_pump_rp1"]]) / 3.6e9,
-                            name="Pumps", stackgroup="e", line=dict(color=COL["pump"], width=0.5))
-            fig.update_yaxes(title="Cumulative work (MWh)")
             st.plotly_chart(style(fig), width="stretch")
         with tabs[3]:
             log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]

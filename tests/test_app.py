@@ -50,7 +50,7 @@ def test_launch_scrub():
     at = fresh()
     at.selectbox[0].set_value("04 · LAUNCH WINDOW").run()
     toggle(at, "Plant").set_value(True).run()
-    toggle(at, "RP-1 pump").set_value(True).run()
+    toggle(at, "Kerosene pump").set_value(True).run()
     tick(at, 2)
     button(at, "🚀 LAUNCH").click().run()
     assert any("SCRUB" in e.value for e in at.error)
@@ -77,7 +77,7 @@ def test_compressor_trip_enforces_limit():
     at = fresh()
     at.radio[0].set_value("Free Play").run()
     toggle(at, "Plant").set_value(True).run()
-    slider(at, "Pressure ratio").set_value(14.0).run()      # 2 stages at PR 14 -> ~462 K
+    slider(at, "Pressure ratio P₂/P₁").set_value(14.0).run()      # 2 stages at PR 14 -> ~462 K
     assert not at.session_state.plant.controls.plant_on
     assert any("COMPRESSOR TRIP" in e.value for e in at.error)
 
@@ -88,7 +88,7 @@ def test_free_play_inputs_and_tabs():
     slider(at, "Initial LOX in storage (t)").set_value(10.0).run()
     slider(at, "Intake air temperature (K)").set_value(315.0).run()
     slider(at, "Intake air pressure (atm)").set_value(0.9).run()
-    slider(at, "Storage tank heat leak (kW)").set_value(5.0).run()
+    slider(at, "Heat leak into storage tank (kW)").set_value(5.0).run()
     toggle(at, "Plant").set_value(True).run()
     toggle(at, "LOX pump").set_value(True).run()
     tick(at, 3)
@@ -140,3 +140,15 @@ def test_new_player_guidance():
     assert any("Start the clock" in i.value for i in at.info)
     tick(at)
     assert any("collecting in storage" in i.value for i in at.info)
+
+
+
+def test_switch_levels_mid_play_and_thermo_tabs():
+    at = fresh()
+    for lvl in ("02 · ROCKET GRADE", "03 · LEAN MACHINE", "04 · LAUNCH WINDOW", "01 · FIRST LIGHT"):
+        toggle(at, "Plant").set_value(True).run()
+        tick(at)
+        at.selectbox[0].set_value(lvl).run()
+        assert not at.exception, at.exception
+    assert any(tb.label == "THERMO VIEW" for tb in at.tabs)
+    assert any("Steady-flow energy equation" in m.value for m in at.markdown)

@@ -129,7 +129,7 @@ def render_parts(plant, warnings=(), launched=False):
         n_w = w["O2"] / 0.032 + w["N2"] / 0.028
         frac_w = (w["O2"] / 0.032) / n_w if n_w > 0 else 0
         parts.append(_molecules("p_waste", 7, frac_w, speed * 0.9, on, 3))
-    parts.append(f'<text x="440" y="40" class="v" fill="{C["dim"]}">N₂-RICH VENT</text>')
+    parts.append(f'<text x="440" y="40" class="v" fill="{C["dim"]}">NITROGEN VENT (W)</text>')
 
     # --- liquid lines ---
     parts.append(_pipe("M670,185 H730", on, liquid=True))
@@ -155,21 +155,28 @@ def render_parts(plant, warnings=(), launched=False):
                       [kw(liq["W_in"]) if liq else "—",
                        f"{f['production']*3600:,.0f} kg/h" if on else ""],
                       "on" if on else "off"))
-    parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE",
+    parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE TANK",
                        f"{max(s['store_total'], 0):,.0f} kg"))
     parts.append(_box(880, 155, 100, 60, "LOX PUMP",
                       [f"{f['lox_pump']:.1f} kg/s" if lox_pump_on else "off"],
                       "on" if lox_pump_on else "off"))
     parts.append(_tank(730, 280, 90, 60, 1.0, C["rp1"], "", ""))
     for x, y in ((250, 244), (430, 244), (610, 244), (930, 229), (930, 344)):
-        parts.append(_tag(x, y, "SSSF"))
-    parts.append(_tag(775, 273, "TRANSIENT CV", True))
-    parts.append(_tag(1110, 414, "TRANSIENT CV", True))
-    parts.append(f'<text x="20" y="20" class="tag" fill="{C["dim"]}">SSSF = steady-flow device</text>'
-                 f'<text x="20" y="34" class="tag" fill="{C["warn"]}">TRANSIENT CV = control volume '
-                 f'whose mass changes with time</text>')
-    parts.append(f'<text x="775" y="355" class="t" text-anchor="middle">RP-1 FARM</text>')
-    parts.append(_box(880, 270, 100, 60, "RP-1 PUMP",
+        parts.append(_tag(x, y, "STEADY FLOW"))
+    parts.append(_tag(775, 273, "TANK · TRANSIENT", True))
+    parts.append(_tag(1110, 414, "TANK · TRANSIENT", True))
+    parts.append(f'<text x="20" y="20" class="tag" fill="{C["dim"]}">STEADY FLOW = steady-state device '
+                 f'(dm/dt = 0)</text>'
+                 f'<text x="20" y="34" class="tag" fill="{C["warn"]}">TANK · TRANSIENT = control volume '
+                 f'whose mass changes (dm/dt ≠ 0)</text>'
+                 f'<text x="20" y="48" class="tag" fill="{C["accent"]}">①–⑥ = state points in the THERMO VIEW tab</text>')
+    # numbered state points, matching states.state_table()
+    for num, x, y in ((1, 160, 185), (2, 300, 132), (3, 340, 185), (4, 520, 185),
+                      (5, 700, 185), (6, 1005, 185)):
+        parts.append(f'<circle cx="{x}" cy="{y}" r="9" fill="{C["bg"]}" stroke="{C["accent"]}" stroke-width="1.5"/>'
+                     f'<text x="{x}" y="{y + 4}" class="v" text-anchor="middle">{num}</text>')
+    parts.append(f'<text x="775" y="355" class="t" text-anchor="middle">KEROSENE (RP-1)</text>')
+    parts.append(_box(880, 270, 100, 60, "KEROSENE PUMP",
                       [f"{f['rp1_pump']:.1f} kg/s" if rp1_pump_on else "off"],
                       "on" if rp1_pump_on else "off"))
 
