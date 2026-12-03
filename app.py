@@ -646,9 +646,9 @@ so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 3
                                showarrow=False, yshift=12, row=1, col=1)
             fig.add_annotation(x=last[0], y=last[1], text="③", showarrow=False, yshift=-14, row=1, col=1)
             fig.add_scatter(x=[p[0] for p in ts["o2_cool"]], y=[p[1] for p in ts["o2_cool"]], mode="lines",
-                            line=dict(color=COL["lox"], width=3), name="cool gas to 90 K", row=1, col=2)
+                            line=dict(color=COL["lox"], width=3), name="cool gas to 90 K", legend="legend2", row=1, col=2)
             fig.add_scatter(x=[p[0] for p in ts["o2_condense"]], y=[p[1] for p in ts["o2_condense"]],
-                            mode="lines", line=dict(color=COL["rkt"], width=3), name="condense at 90 K", row=1, col=2)
+                            mode="lines", line=dict(color=COL["rkt"], width=3), name="condense at 90 K", legend="legend2", row=1, col=2)
             fig.add_annotation(x=ts["o2_cool"][0][0], y=ts["o2_cool"][0][1], text="④", showarrow=False,
                                yshift=12, row=1, col=2)
             fig.add_annotation(x=ts["o2_condense"][1][0], y=ts["o2_condense"][1][1], text="⑤",
@@ -656,7 +656,11 @@ so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 3
             style(fig)
             fig.update_xaxes(title_text="s (kJ/kg·K)")
             fig.update_yaxes(title_text="T (K)", col=1)
-            fig.update_layout(height=360)
+            # one legend under each panel, so each key sits under its own plot
+            leg = dict(orientation="v", yanchor="top", y=-0.2, xanchor="left", bgcolor="rgba(0,0,0,0)")
+            fig.update_layout(height=430, margin=dict(b=120),
+                              legend=dict(leg, x=fig.layout.xaxis.domain[0]),
+                              legend2=dict(leg, x=fig.layout.xaxis2.domain[0]))
             st.plotly_chart(fig, width="stretch")
             st.caption("Left: each stage climbs from the cold isobar toward higher pressure. The dashed line is the "
                        "ideal (isentropic) stage; the actual one ends hotter and to the right (entropy generated). "
