@@ -30,15 +30,15 @@ st.markdown("""
 .stApp { background:#070b12; }
 h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
   font-family:'JetBrains Mono', ui-monospace, monospace !important; letter-spacing:.03em; }
-[data-testid="stMetricValue"] { font-size:1.2rem; color:#e2e8f0; }
-[data-testid="stMetricLabel"] { color:#6b7a90; text-transform:uppercase; font-size:.72rem; }
+[data-testid="stMetricValue"] { font-size:1.5rem; color:#e2e8f0; }
+[data-testid="stMetricLabel"] { color:#7d8aa0; font-size:.85rem; }
 [data-testid="stMetric"] { background:#0d1522; border:1px solid #1f2b3d; border-radius:8px; padding:10px 14px; }
 .clock { font-family:'JetBrains Mono',monospace; font-size:2rem; color:#38bdf8; text-align:right; }
-.chip { display:inline-block; font-family:'JetBrains Mono',monospace; font-size:.75rem;
+.chip { display:inline-block; font-family:'JetBrains Mono',monospace; font-size:.85rem;
         padding:3px 10px; border-radius:999px; border:1px solid; margin-right:6px; }
-.panel-title { font-family:'JetBrains Mono',monospace; color:#6b7a90; font-size:.78rem;
+.panel-title { font-family:'JetBrains Mono',monospace; color:#6b7a90; font-size:.85rem;
                letter-spacing:.12em; margin:2px 0 6px 0; }
-.obj { font-family:'JetBrains Mono',monospace; font-size:.85rem; margin:2px 0; }
+.obj { font-family:'JetBrains Mono',monospace; font-size:.95rem; margin:2px 0; }
 /* Live updates: don't fade elements while a tick is computing (that fade is the flicker) */
 [data-stale="true"], .stale-element { opacity: 1 !important; transition: none !important; }
 [data-testid="stStatusWidget"] { visibility: hidden; }
@@ -284,9 +284,9 @@ if st.session_state.mode == "Comparison Mode":
         fig.update_layout(title="LOX inventory", xaxis_title="Time (h)", yaxis_title="Mass (t)")
 
         def style(f, h=340):
-            f.update_layout(template="plotly_dark", paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
+            f.update_layout(paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
                             height=h, margin=dict(l=50, r=20, t=40, b=40),
-                            font=dict(family="JetBrains Mono, monospace", size=11),
+                            font=dict(family="JetBrains Mono, monospace", size=13, color="#c8d3e3"),
                             legend=dict(orientation="h", y=-0.25))
             f.update_xaxes(gridcolor=COL["grid"]); f.update_yaxes(gridcolor=COL["grid"])
             return f
@@ -337,7 +337,7 @@ def check_mission(plant):
 RUNNING = bool(st.session_state.running and st.session_state.result is None)
 
 
-@st.fragment(run_every=0.6 if RUNNING else None)
+@st.fragment(run_every=1.0 if RUNNING else None)
 def dashboard():
     plant = st.session_state.plant
     if st.session_state.running and st.session_state.result is None:
@@ -459,19 +459,19 @@ Follow the diagram left to right. The circled numbers are state points, listed i
 
     f = state["flows"]
     m = st.columns(6)
-    m[0].metric("Storage LOX", f"{max(state['store_total'], 0)/1000:,.2f} t")
-    m[1].metric("Rocket LOX", f"{state['rkt_lox_total']/1000:,.2f} t",
+    m[0].metric("Storage LOX (t)", f"{max(state['store_total'], 0)/1000:,.2f}")
+    m[1].metric("Rocket LOX (t)", f"{state['rkt_lox_total']/1000:,.2f}",
                 f"-{f['boil_rocket']:.2f} kg/s boil-off" if f["boil_rocket"] > 0 else None,
                 delta_color="normal", delta_arrow="off")
-    m[2].metric("Rocket RP-1", f"{state['rkt_RP1']/1000:,.2f} t")
+    m[2].metric("Rocket RP-1 (t)", f"{state['rkt_RP1']/1000:,.2f}")
     if plant.controls.plant_on:
-        m[3].metric("Power draw", f"{f['power_total']/1e3:,.0f} kW")
+        m[3].metric("Power (kW)", f"{f['power_total']/1e3:,.0f}")
     else:
         from loxlab import states as _sts
         _b = _sts.device_balances(plant)
         _pw = (_b["compressor"]["W"] + _b["separator"]["W"] + _b["liquefier"]["W"]) / 1e3
-        m[3].metric("Power draw", "0 kW", f"{_pw:,.0f} kW when on", delta_color="off", delta_arrow="off")
-    m[4].metric("Energy used", f"{state['E_total']/3.6e9:.2f} MWh")
+        m[3].metric("Power (kW)", "0", f"{_pw:,.0f} kW when on", delta_color="off", delta_arrow="off")
+    m[4].metric("Energy (MWh)", f"{state['E_total']/3.6e9:.2f}")
     pur = state["store_purity"] if state["store_total"] > 1 else state["product_purity"]
     if np.isnan(pur):   # plant off, empty tank: preview what the settings would give
         pur = game.achievable_purity(plant.controls)
@@ -566,9 +566,9 @@ Follow the diagram left to right. The circled numbers are state points, listed i
         t, Y = t[::step], Y[::step]
 
         def style(fig):
-            fig.update_layout(template="plotly_dark", paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
+            fig.update_layout(paper_bgcolor="#070b12", plot_bgcolor="#0d1522",
                               height=330, margin=dict(l=50, r=20, t=20, b=40),
-                              font=dict(family="JetBrains Mono, monospace", size=11),
+                              font=dict(family="JetBrains Mono, monospace", size=13, color="#c8d3e3"),
                               legend=dict(orientation="h", y=-0.22), xaxis_title="Mission time (h)")
             fig.update_xaxes(gridcolor=COL["grid"]); fig.update_yaxes(gridcolor=COL["grid"])
             return fig
@@ -589,7 +589,7 @@ Follow the diagram left to right. The circled numbers are state points, listed i
                                      f'margin-right:6px">{txt}</span>')
             st.markdown(chip("■ CONSERVED: in = out", GREEN) + chip("■ GENERATED: S_gen > 0", ORANGE),
                         unsafe_allow_html=True)
-            st.markdown('<span style="font-size:13px;color:#7d8aa0">Mass flow ṁ is colored by stream: '
+            st.markdown('<span style="font-size:15px;color:#7d8aa0">Mass flow ṁ is colored by stream: '
                         '<b style="color:#94a3b8">air</b> · <b style="color:' + COL["lox"] + '">oxygen</b> · '
                         '<b style="color:#e2e8f0">nitrogen</b></span>', unsafe_allow_html=True)
 
@@ -602,10 +602,10 @@ Follow the diagram left to right. The circled numbers are state points, listed i
                 body += ("<tr>" + td(r["n"], "left") + td(r["name"], "left") + td(f"{r['T']:.0f}") +
                          td(f"{r['P']/1e5:.2f}") + td(f"{r['h']:.1f}") + td(f"{r['s']:.3f}") +
                          td(f"<b>{r['m']:.2f}</b>", x=f";color:{colr}") + "</tr>")
-            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:13px">'
+            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:15px">'
                         f'<tr>{hdr}</tr>{body}</table>', unsafe_allow_html=True)
             m1, m4, mW = rows_[0]["m"], rows_[3]["m"], rows_[6]["m"]
-            st.markdown(f'<div style="color:{GREEN};font-size:13px;margin-top:6px">Mass is conserved at the '
+            st.markdown(f'<div style="color:{GREEN};font-size:15px;margin-top:6px">Mass is conserved at the '
                         f'separator: ṁ₃ = ṁ₄ + ṁ_W → {m1:.2f} = {m4:.2f} + {mW:.2f} kg/s. Only the oxygen-rich '
                         f'stream (blue) goes on to be liquefied; state 6 is the pump setting.</div>',
                         unsafe_allow_html=True)
@@ -625,7 +625,7 @@ Follow the diagram left to right. The circled numbers are state points, listed i
                          td(f"{r['m_in']:.2f}", x=f";color:{GREEN}") + td(f"{r['m_out']:.2f}", x=f";color:{GREEN}") +
                          td(f"{r['E_in']:,.0f}", x=f";color:{GREEN}") + td(f"{r['E_out']:,.0f}", x=f";color:{GREEN}") +
                          td(f"<b>+{r['S_gen']:.3f}</b>", x=f";color:{ORANGE}") + "</tr>")
-            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:13px">'
+            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:15px">'
                         f'<tr>{hdr}</tr>{body}</table>', unsafe_allow_html=True)
             st.caption("Energy in = Σṁh (inlets) + Ẇ_in.  Energy out = Σṁh (outlets) + Q̇_out.  "
                        "Ṡ_gen = Σṁs (out) − Σṁs (in) + Q̇_out/T₀, with heat rejected to the surroundings at "
@@ -786,7 +786,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
         # live conservation check (validation shown to the player)
         perf = game.performance(plant)
         st.markdown(
-            f'<span class="mono" style="color:#6b7a90;font-size:.75rem">CONSERVATION CHECK · '
+            f'<span class="mono" style="color:#6b7a90;font-size:.85rem">CONSERVATION CHECK · '
             f'mass err {perf["mass_closure"]:.1e} · energy err {perf["energy_closure"]:.1e} '
             f'{"✓" if max(perf["mass_closure"], perf["energy_closure"]) < 1e-6 else "✗"}</span>',
             unsafe_allow_html=True)

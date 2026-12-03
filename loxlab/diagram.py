@@ -30,7 +30,7 @@ def _box(x, y, w, h, title, lines, state, preview=False):
            + (' class="blink"' if state in ("warn", "err") else "") + "/>",
            f'<text x="{x+10}" y="{y+17}" class="t">{title}</text>']
     for i, ln in enumerate(lines):
-        out.append(f'<text x="{x+10}" y="{y+36+i*15}" class="{"vp" if preview else "v"}">{ln}</text>')
+        out.append(f'<text x="{x+10}" y="{y+37+i*16}" class="{"vp" if preview else "v"}">{ln}</text>')
     return "\n".join(out)
 
 
@@ -170,7 +170,7 @@ def render_parts(plant, warnings=(), launched=False):
                       "on" if on else "off", preview=pv))
     parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE TANK",
                        f"{max(s['store_total'], 0):,.0f} kg"))
-    parts.append(_box(880, 155, 100, 60, "LOX PUMP",
+    parts.append(_box(872, 155, 116, 60, "LOX PUMP",
                       [f"{f['lox_pump']:.1f} kg/s" if lox_pump_on else "off"],
                       "on" if lox_pump_on else "off"))
     parts.append(_tank(730, 280, 90, 60, 1.0, C["rp1"], "", ""))
@@ -178,18 +178,16 @@ def render_parts(plant, warnings=(), launched=False):
         parts.append(_tag(x, y, "STEADY FLOW"))
     parts.append(_tag(775, 273, "TANK · TRANSIENT", True))
     parts.append(_tag(1110, 414, "TANK · TRANSIENT", True))
-    parts.append(f'<text x="20" y="20" class="tag" fill="{C["dim"]}">STEADY FLOW = steady-state device '
-                 f'(dm/dt = 0)</text>'
-                 f'<text x="20" y="34" class="tag" fill="{C["warn"]}">TANK · TRANSIENT = control volume '
-                 f'whose mass changes (dm/dt ≠ 0)</text>'
-                 f'<text x="20" y="48" class="tag" fill="{C["accent"]}">①–⑥ = state points in the THERMO VIEW tab</text>')
+    parts.append(f'<text x="20" y="20" class="tag" fill="{C["dim"]}">STEADY FLOW: dm/dt = 0</text>'
+                 f'<text x="20" y="36" class="tag" fill="{C["warn"]}">TANK · TRANSIENT: dm/dt ≠ 0</text>'
+                 f'<text x="20" y="52" class="tag" fill="{C["accent"]}">①–⑥ = state points (THERMO VIEW tab)</text>')
     # numbered state points, matching states.state_table()
     for num, x, y in ((1, 160, 185), (2, 300, 132), (3, 340, 185), (4, 520, 185),
                       (5, 700, 185), (6, 1005, 185)):
         parts.append(f'<circle cx="{x}" cy="{y}" r="9" fill="{C["bg"]}" stroke="{C["accent"]}" stroke-width="1.5"/>'
                      f'<text x="{x}" y="{y + 4}" class="v" text-anchor="middle">{num}</text>')
     parts.append(f'<text x="775" y="355" class="t" text-anchor="middle">KEROSENE (RP-1)</text>')
-    parts.append(_box(880, 270, 100, 60, "KEROSENE PUMP",
+    parts.append(_box(872, 270, 116, 60, "KEROSENE PUMP",
                       [f"{f['rp1_pump']:.1f} kg/s" if rp1_pump_on else "off"],
                       "on" if rp1_pump_on else "off"))
 
