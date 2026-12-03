@@ -116,7 +116,7 @@ def render_parts(plant, warnings=(), launched=False):
     T_max = max(comp["stage_T_out"])
     too_hot = T_max > 450.0
     prod_rate = sum(sep["product"].values()) * scale
-    kw = lambda W: f"{W*scale/1e3:,.0f} kW"
+    kw = lambda W: f"uses {W*scale/1e3:,.0f} kW"
 
     store_frac = s["store_total"] / cfg.storage_capacity
     lox_frac = s["rkt_lox_total"] / cfg.rocket_lox_capacity
@@ -129,10 +129,10 @@ def render_parts(plant, warnings=(), launched=False):
     # --- gas paths (molecules ride along these) ---
     parts.append('<path id="p_air" d="M130,185 H370" fill="none"/>')
     parts.append('<path id="p_prod" d="M490,185 H550" fill="none"/>')
-    parts.append('<path id="p_waste" d="M430,150 V48" fill="none"/>')
+    parts.append('<path id="p_waste" d="M430,140 V48" fill="none"/>')
     parts.append(_pipe("M130,185 H370", on))
     parts.append(_pipe("M490,185 H550", on))
-    parts.append(_pipe("M430,150 V48", on))
+    parts.append(_pipe("M430,140 V48", on))
     speed = max(1.2, 3.5 - c.air_mdot * 0.25)
     parts.append(_molecules("p_air", 14, 0.21, speed, on, 1))
     if on:
@@ -162,10 +162,10 @@ def render_parts(plant, warnings=(), launched=False):
                       [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg", kw(comp["W_in"]),
                        f"T max {math.ceil(T_max)} K" + (" TRIP" if (pv and too_hot) else "")],
                       "err" if (too_hot or err_comp) else ("on" if on else "off"), preview=pv))
-    parts.append(_box(370, 150, 120, 80, "SEPARATOR",
-                      [f"O₂ {purity:.1%}", kw(sep["W_in"])],
+    parts.append(_box(370, 140, 120, 90, "SEPARATOR",
+                      [f"in at {comp['P_exit']/1e5:.1f} bar", f"O₂ out {purity:.1%}", kw(sep["W_in"])],
                       ("on" if purity >= 0.995 else "warn") if on else "off", preview=pv))
-    parts.append(_box(550, 150, 120, 80, "LIQUEFIER",
+    parts.append(_box(550, 140, 120, 90, "LIQUEFIER",
                       [kw(liq["W_in"]), f"{prod_rate*3600:,.0f} kg/h"],
                       "on" if on else "off", preview=pv))
     parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE TANK",

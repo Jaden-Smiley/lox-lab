@@ -70,8 +70,9 @@ def apply_control(name, scale=1.0):
         plant.set_controls(plant_on=False)
         st.session_state["ctl_plant_on"] = False
         st.session_state.trip = (f"COMPRESSOR TRIP: discharge would reach {T_trip:.0f} K, above the "
-                                 f"{game.STAGE_T_LIMIT:.0f} K limit. Plant shut down. Add stages or "
-                                 "intercooling, or lower the pressure ratio, then restart.")
+                                 f"{game.STAGE_T_LIMIT:.0f} K limit, so the plant shut down. " + game.TRIP_REASON +
+                                 " Fix: add stages with intercooling (each stage then compresses "
+                                 "cold air over a smaller ratio) or lower the pressure ratio, then restart.")
     elif name == "plant_on" and v:
         st.session_state.trip = None
 
@@ -327,9 +328,9 @@ def dashboard():
 **You run the liquid-oxygen plant at a Falcon 9 launch pad.** Rockets burn **LOX** (liquid oxygen) with **RP-1** (kerosene). Kerosene arrives by truck, but LOX has to be made from air. Make it, store it and load it, using as little work as you can.
 
 **Follow the diagram left to right. The circled numbers are state points, listed in the THERMO VIEW tab with T, P, h and s:**
-1. **Compressor** (① → ②): raises the air's pressure. Work in = ṁ (h₂ − h₁). Squeezing harder heats the air; above 450 K it trips. Coolers bring it back to 300 K (③).
-2. **Separator** (③ → ④): splits air into oxygen (blue dots) and nitrogen (gray, vented). Higher pressure gives purer oxygen.
-3. **Liquefier** (④ → ⑤): a refrigerator that removes h₄ − h₅ ≈ 400 kJ/kg, cooling the oxygen to 90 K and condensing it. It uses the most work.
+1. **Compressor** (① → ②): raises the air's pressure. Work in = ṁ (h₂ − h₁). Squeezing harder heats the air, and no stage may exceed 450 K (hotter than that, the oil breaks down and seals fail, so it trips). Coolers bring it back to 300 K (③).
+2. **Separator** (③ → ④ + W): the one device you haven't met in class. It **uses power** and splits air into oxygen (blue dots) and nitrogen (gray, vented as W). Pellets inside grab nitrogen, more so at high pressure, so **a higher separator inlet pressure P₃ gives purer oxygen**. Un-mixing lowers entropy, which the second law says takes work. Details in the THERMO VIEW tab.
+3. **Liquefier** (④ → ⑤): a refrigeration cycle that removes h₄ − h₅ ≈ 400 kJ/kg, cooling the oxygen to 90 K and condensing it. It uses the most work.
 4. **Tanks** (⑤ → ⑥): storage and the rocket are *transient* control volumes. Their mass changes, dm/dt = ṁ_in − ṁ_out, and heat leaking in boils LOX away at Q̇/h_fg.
 
 **How to play:** pick a mission in the sidebar, turn the plant on, start the clock, and adjust the controls. Each mission teaches one idea from the course. You're graded on efficiency (the minimum possible work divided by the work you used), boil-off and time.
@@ -457,8 +458,9 @@ def dashboard():
             ctl(st.slider, "Air mass flow ṁ (kg/s)", "air_mdot", min_value=1.0, max_value=10.0, step=0.5,
                 disabled=finished, help="More air means more LOX per hour, and proportionally more work.")
             ctl(st.slider, "Pressure ratio P₂/P₁", "pressure_ratio", min_value=2.0, max_value=14.0, step=0.1,
-                disabled=finished, help="Higher pressure gives purer oxygen in the separator, but more "
-                "work and a hotter discharge: T₂s = T₁ (P₂/P₁)^((k−1)/k).")
+                disabled=finished, help="Sets the separator inlet pressure P₃ = P₂. The separator's pellets grab more "
+                "nitrogen at higher pressure, so the oxygen comes out purer. The cost: more work and "
+                "a hotter discharge, T₂s = T₁ (P₂/P₁)^((k−1)/k). Any stage above 450 K trips.")
             cc1, cc2 = st.columns(2)
             ctl(cc1.number_input, "Compressor stages", "n_stages", min_value=1, max_value=4, step=1,
                 disabled=finished, help="Splits the pressure ratio evenly between stages.")
@@ -468,7 +470,8 @@ def dashboard():
         with st.expander("Separator", expanded=True):
             ctl(st.slider, "Oxygen captured (fraction of O₂ in the air)", "recovery", min_value=0.4,
                 max_value=0.95, step=0.05, disabled=finished,
-                help="Capturing more of the oxygen means less air to compress per kg of LOX.")
+                help="Capturing more of the oxygen means less air to compress per kg of LOX. The "
+                "separator uses power either way; see THERMO VIEW for why.")
         if locked:
             st.caption(f"Fixed equipment in missions: compressor isentropic efficiency {c.eta_compressor:.2f}; "
                        f"separator and liquefier use {c.eta_separator:.0%} and {c.liquefier_fom:.0%} efficiency, "
@@ -518,33 +521,95 @@ def dashboard():
         with tabs[0]:
             from loxlab import states as sts
             rows_ = sts.state_table(plant)
-            tbl = pd.DataFrame([{
-                "#": str(r["n"]), "State": r["name"],
-                "T (K)": f"{r['T']:.0f}", "P (bar)": f"{r['P']/1e5:.2f}",
-                "h (kJ/kg)": f"{r['h']:.1f}", "s (kJ/kg·K)": f"{r['s']:.3f}",
-                "ṁ (kg/s)": f"{r['m']:.2f}"} for r in rows_])
-            st.dataframe(tbl, hide_index=True, width="stretch", height=300)
+            led = sts.device_ledger(plant)
+            GREEN, ORANGE = COL["ok"], "#fb923c"
+            STREAM = {1: ("air", "#94a3b8"), 2: ("air", "#94a3b8"), 3: ("air", "#94a3b8"),
+                      4: ("oxygen", COL["lox"]), 5: ("oxygen", COL["lox"]), 6: ("oxygen", COL["lox"]),
+                      "W": ("nitrogen", "#e2e8f0")}
+            cell = 'style="padding:3px 8px;border-bottom:1px solid #1f2b3d;text-align:{a}{x}"'
+            td = lambda v, a="right", x="": f"<td {cell.format(a=a, x=x)}>{v}</td>"
+            th = lambda v, a="right", x="": (f'<th style="padding:3px 8px;text-align:{a};color:#7d8aa0;'
+                                             f'font-weight:600;border-bottom:1px solid #334155{x}">{v}</th>')
+            chip = lambda txt, col: (f'<span class="chip" style="color:{col};border-color:{col};'
+                                     f'margin-right:6px">{txt}</span>')
+            st.markdown(chip("■ CONSERVED: in = out", GREEN) + chip("■ GENERATED: S_gen > 0", ORANGE) +
+                        chip("ṁ colors: air", "#94a3b8") + chip("oxygen", COL["lox"]) +
+                        chip("nitrogen", "#e2e8f0"), unsafe_allow_html=True)
+
+            st.markdown("**State points** (numbers match the circles on the diagram)")
+            hdr = "".join(th(h, "left" if h in ("#", "State") else "right")
+                          for h in ("#", "State", "T (K)", "P (bar)", "h (kJ/kg)", "s (kJ/kg·K)", "ṁ (kg/s)"))
+            body = ""
+            for r in rows_:
+                _, colr = STREAM[r["n"]]
+                body += ("<tr>" + td(r["n"], "left") + td(r["name"], "left") + td(f"{r['T']:.0f}") +
+                         td(f"{r['P']/1e5:.2f}") + td(f"{r['h']:.1f}") + td(f"{r['s']:.3f}") +
+                         td(f"<b>{r['m']:.2f}</b>", x=f";color:{colr}") + "</tr>")
+            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:13px">'
+                        f'<tr>{hdr}</tr>{body}</table>', unsafe_allow_html=True)
+            m1, m4, mW = rows_[0]["m"], rows_[3]["m"], rows_[6]["m"]
+            st.markdown(f'<div style="color:{GREEN};font-size:13px;margin-top:6px">Mass is conserved at the '
+                        f'separator: ṁ₃ = ṁ₄ + ṁ_W → {m1:.2f} = {m4:.2f} + {mW:.2f} kg/s. Only the oxygen-rich '
+                        f'stream (blue) goes on to be liquefied; state 6 is the pump setting.</div>',
+                        unsafe_allow_html=True)
             st.caption("Ideal gas, constant c_p (Table A.5). h is set to 301.2 kJ/kg for any gas at 300 K "
                        "(c_p,air × 300 K, close to Table A.7), so h = 301.2 + c_p(T − 300). s is measured "
-                       "from 300 K and 1 atm. Shown for your current settings, even with the plant off.")
+                       "from 300 K and 1 atm. Only differences in h and s matter, so negative values for the "
+                       "liquid are fine. Shown for your current settings, even with the plant off.")
+
+            st.markdown("**Conservation ledger** (every device, as rates)")
+            hdr = "".join(th(h, "left" if i < 2 else "right",
+                             f";color:{GREEN}" if 2 <= i <= 5 else (f";color:{ORANGE}" if i == 6 else ""))
+                          for i, h in enumerate(("Device", "States", "ṁ in (kg/s)", "ṁ out (kg/s)",
+                                                 "Energy in (kW)", "Energy out (kW)", "Ṡ_gen (kW/K)")))
+            body = ""
+            for r in led:
+                body += ("<tr>" + td(r["device"], "left") + td(r["path"], "left") +
+                         td(f"{r['m_in']:.2f}", x=f";color:{GREEN}") + td(f"{r['m_out']:.2f}", x=f";color:{GREEN}") +
+                         td(f"{r['E_in']:,.0f}", x=f";color:{GREEN}") + td(f"{r['E_out']:,.0f}", x=f";color:{GREEN}") +
+                         td(f"<b>+{r['S_gen']:.3f}</b>", x=f";color:{ORANGE}") + "</tr>")
+            st.markdown(f'<table style="width:100%;border-collapse:collapse;font-size:13px">'
+                        f'<tr>{hdr}</tr>{body}</table>', unsafe_allow_html=True)
+            st.caption("Energy in = Σṁh (inlets) + Ẇ_in.  Energy out = Σṁh (outlets) + Q̇_out.  "
+                       "Ṡ_gen = Σṁs (out) − Σṁs (in) + Q̇_out/T₀, with heat rejected to the surroundings at "
+                       "T₀ = 300 K. Mass and energy always balance (green). Entropy does not: every real "
+                       "device creates some (orange), and that is the work you pay above the ideal minimum.")
+            with st.expander("Where does each device's entropy come from?"):
+                for r in led:
+                    st.markdown(f"- **{r['device']}** (+{r['S_gen']:.3f} kW/K): {r['note']}. "
+                                f"Lost work T₀Ṡ_gen = **{300*r['S_gen']:,.0f} kW**.")
+
             b = sts.device_balances(plant)
             cb, sb, lb = b["compressor"], b["separator"], b["liquefier"]
             s1 = cb["stage1"]
             T_L = rows_[4]["T"]
+            ld = {r["device"]: r for r in led}
+            _top = max(led, key=lambda r: r["S_gen"])["device"]
+            rank_sep = (", the most of any device" if _top == "Separator"
+                        else f", second only to the {_top.lower()}" if
+                        sorted(led, key=lambda r: -r["S_gen"])[1]["device"] == "Separator" else "")
             st.markdown(f"""
 **Steady-flow energy equation for each device: Q̇ − Ẇ = ṁ (h_out − h_in)**
 
 **Compressor, stage 1 of {cb['n']}** (adiabatic): stage pressure ratio r = {s1['r']:.2f}
 - Isentropic exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = **{s1['T2s']:.0f} K**
-- Actual exit: T₂ = T₁ + (T₂s − T₁)/η = **{s1['T2']:.0f} K**
+- Actual exit: T₂ = T₁ + (T₂s − T₁)/η = **{s1['T2']:.0f} K** (limit {game.STAGE_T_LIMIT:.0f} K)
 - Work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = **{s1['w']:.1f} kJ/kg**
 - Entropy rises, s₂ − s₁ = **{s1['s_gen']:.3f} kJ/kg·K** > 0: the irreversibility that costs extra work.
 - All stages: Ẇ_in = **{cb['W']/1e3:,.0f} kW**; coolers reject Q̇ = **{cb['Q_out']/1e3:,.0f} kW** to bring the air back to 300 K.
+- Why a 450 K limit? {game.TRIP_REASON} Intercooled stages each start at 300 K, so each one runs cooler.
 
-**Separator** (300 K in and out, so h_in = h_out for an ideal gas): it still needs Ẇ = **{sb['W']/1e3:,.0f} kW** to un-mix the air. That work leaves as heat.
+**Separator** (③ → ④ + W, the one device not covered in class). It **uses Ẇ = {sb['W']/1e3:,.0f} kW** of power.
+- How it works: {game.SEPARATOR_PHYSICS} Here it receives air at P₃ = **{rows_[2]['P']/1e5:.2f} bar** and makes **{sb['purity']:.1%}** oxygen.
+- Why it needs power: {game.SEPARATOR_WORK}
+- First law: air enters and leaves at 300 K, so Σṁh in = Σṁh out and all {sb['W']/1e3:,.0f} kW of work leaves as heat, Q̇ = Ẇ.
+- Second law: it generates **{ld['Separator']['S_gen']:.3f} kW/K**{rank_sep}, mostly from venting high-pressure gas to 1 atm.
 
-**Liquefier** (a refrigerator): q_L = h₄ − h₅ = **{lb['q_removed']:.0f} kJ/kg** removed, w = **{lb['w']:,.0f} kJ/kg** of work,
-so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = **{T_L/(300-T_L):.2f}**.
+**Liquefier** (a refrigeration cycle; real ones use a compressor, heat exchangers and an expansion turbine): q_L = h₄ − h₅ = **{lb['q_removed']:.0f} kJ/kg** removed, w = **{lb['w']:,.0f} kJ/kg** of work,
+so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = **{T_L/(300-T_L):.2f}**
+(an upper bound; the oxygen is cooled from 300 K, not only at {T_L:.0f} K).
+
+**LOX pump** (incompressible liquid): w = vΔP/η, so h rises by {rows_[5]['h'] - rows_[4]['h']:.2f} kJ/kg. Small, because liquid has a tiny specific volume.
 
 **Tanks** (transient): boil-off ṁ = Q̇_leak/h_fg = {plant.cfg.rocket_heat_leak/1e3:.0f} kW ÷ 213 kJ/kg = **{plant.cfg.rocket_heat_leak/213.1e3:.2f} kg/s** from the rocket tank.
 """)

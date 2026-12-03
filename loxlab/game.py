@@ -14,6 +14,25 @@ from . import validation as val
 
 ROCKET_GRADE = 0.995        # minimum O2 mole fraction for flight LOX
 STAGE_T_LIMIT = 450.0       # K, assumed compressor discharge limit per stage
+
+# Why the limit exists, in one place so every screen says the same thing.
+TRIP_REASON = ("Real air compressors cap discharge temperature at roughly 150 to 200 °C. Hotter "
+               "than that, the lubricating oil breaks down into carbon deposits and the seals and "
+               "valves wear out, so a temperature switch shuts the machine off. LOX Lab uses "
+               "450 K (177 °C).")
+SEPARATOR_PHYSICS = (
+    "The separator is a bed of zeolite pellets (pressure swing adsorption). Nitrogen molecules "
+    "stick to the pellets more than oxygen does, and the higher the pressure, the more nitrogen "
+    "sticks. Air pushed through at high pressure leaves the nitrogen behind on the pellets, so "
+    "the gas that comes out is mostly oxygen: **higher separator inlet pressure (P₃) gives purer "
+    "oxygen**. The bed is then dropped to 1 atm to release the nitrogen as the vent stream (W). "
+    "That pressure drop throws away pressure the compressor paid for.")
+SEPARATOR_WORK = (
+    "Un-mixing takes work. Mixing air is irreversible, so sorting it back into oxygen and "
+    "nitrogen lowers the gas's entropy, and by the second law that can't happen for free: "
+    "the least work possible is W_min = T₀ × (entropy decrease). A real separator's valves, "
+    "blowers and controls use several times that minimum (here, minimum ÷ separator efficiency), "
+    "and all of it ends up as heat to the surroundings.")
 J_PER_KWH = 3.6e6
 
 
@@ -37,10 +56,12 @@ MISSIONS = [
             3.0, ["Storage ≥ 5,000 kg"],
             concept="Steady-flow energy equation: Q̇ − Ẇ = ṁ (h_out − h_in)"),
     Mission("rocket_grade", "02 · ROCKET GRADE",
-            "Rockets need oxygen that is at least 99.5% pure. The separator only gets there "
-            "when the air reaches it at high pressure, so you need a big pressure ratio. "
-            "But compressing harder also heats the air, T₂s = T₁ (P₂/P₁)^((k−1)/k), and above "
-            "450 K the compressor trips. Make 10,000 kg of 99.5% LOX.",
+            "Rockets need oxygen that is at least 99.5% pure. The separator sorts molecules by "
+            "pressing air against pellets that grab nitrogen, and they grab more at higher "
+            "pressure, so purity depends on the pressure the compressor delivers. Compressing "
+            "harder also heats the air, T₂s = T₁ (P₂/P₁)^((k−1)/k), and a compressor stage "
+            "can't run above 450 K (hot oil breaks down and seals fail), so it trips offline. "
+            "Make 10,000 kg of 99.5% LOX.",
             6.0, ["Storage ≥ 10,000 kg", "Storage purity ≥ 99.5%"],
             concept="Isentropic compression and isentropic efficiency"),
     Mission("lean_machine", "03 · LEAN MACHINE",

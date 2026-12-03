@@ -78,6 +78,8 @@ def state_table(plant):
     rho = dv.liquid_mixture_density(fp)
     # pumped liquid: pump work raises h by v·ΔP/η (vented tank throttles it back)
     dh_pump = cfg.pump_delta_P / (rho * cfg.eta_pump) / 1e3
+    # T ds = dh − v dP: only the pump's friction (dh − v dP) raises the entropy
+    ds_pump = (dh_pump - cfg.pump_delta_P / rho / 1e3) / TL
     flow = lambda m: m      # preview flows even with the plant off
     rows = [
         dict(n=1, name="Intake air", phase="gas", T=c.inlet_T, P=c.inlet_P,
@@ -93,7 +95,7 @@ def state_table(plant):
         dict(n=5, name="LOX out of liquefier", phase="sat. liquid", T=TL, P=ATM,
              h=hL, s=sL, m=flow(m_prod)),
         dict(n=6, name="LOX after pump", phase="liquid", T=TL,
-             P=ATM + cfg.pump_delta_P, h=hL + dh_pump, s=sL,
+             P=ATM + cfg.pump_delta_P, h=hL + dh_pump, s=sL + ds_pump,
              m=c.lox_pump_mdot),   # pump setting
     ]
     waste = sep["waste"]
@@ -137,6 +139,58 @@ def device_balances(plant):
         liquefier=dict(W=liq["W_in"], w=w_liq, q_removed=q_removed,
                        cop=q_removed / w_liq if w_liq else 0.0, m=m_prod),
     )
+    return rows
+
+
+def device_ledger(plant):
+    """Conservation ledger for each steady-flow device, all as rates.
+
+    Mass and energy are conserved (in = out). Entropy is not: each device
+    generates S_gen >= 0. Heat leaves to the surroundings at T0 = 300 K, so
+        S_gen = sum(m s)_out − sum(m s)_in + Q_out / T0.
+    Energy in  = sum(m h)_in  + W_in
+    Energy out = sum(m h)_out + Q_out                       (kW, h in kJ/kg)
+    """
+    c = plant.controls
+    st = {r["n"]: r for r in state_table(plant)}
+    air = pr.AIR
+    comp = dv.compressor(c.air_mdot, c.pressure_ratio, c.eta_compressor, c.n_stages,
+                         c.intercool, aftercool=True, T_in=c.inlet_T, P_in=c.inlet_P)
+    sep = dv.separator(c.air_mdot, comp["P_exit"], c.recovery, c.eta_separator)
+    liq = dv.liquefier(sep["product"], c.liquefier_fom)
+    T0 = pr.T0
+    mh = lambda n: st[n]["m"] * st[n]["h"]
+    ms = lambda n: st[n]["m"] * st[n]["s"]
+    rows = []
+
+    def add(device, ins, outs, W, Q, S_gen, note):
+        rows.append(dict(device=device,
+                         m_in=sum(st[n]["m"] for n in ins), m_out=sum(st[n]["m"] for n in outs),
+                         E_in=sum(mh(n) for n in ins) + W / 1e3,
+                         E_out=sum(mh(n) for n in outs) + Q / 1e3,
+                         W=W / 1e3, Q=Q / 1e3, S_gen=S_gen, note=note,
+                         path=f"{'+'.join(map(str, ins))} → {'+'.join(map(str, outs))}"))
+
+    # compressor + its coolers: 1 → 3
+    Q = comp["Q_rej"]
+    add("Compressor + coolers", [1], [3], comp["W_in"], Q,
+        ms(3) - ms(1) + Q / 1e3 / T0, "friction in the compressor, heat rejected in the coolers")
+    # separator: 3 → 4 + W. Table s leaves out the entropy of mixing; un-mixing
+    # lowers the streams' entropy by exactly W_min/T0.
+    Q = sep["Q_rej"]
+    add("Separator", [3], [4, "W"], sep["W_in"], Q,
+        ms(4) + ms("W") - ms(3) - sep["W_min"] / 1e3 / T0 + Q / 1e3 / T0,
+        "air expands from the bed's high pressure to 1 atm; extra work beyond the minimum")
+    # liquefier (a refrigeration cycle): 4 → 5
+    Q = liq["Q_rej"]
+    add("Liquefier", [4], [5], liq["W_in"], Q,
+        ms(5) - ms(4) + Q / 1e3 / T0, "a real refrigeration cycle is not a Carnot cycle")
+    # LOX pump: 5 → 6 (adiabatic)
+    m6 = st[6]["m"]
+    W_p = m6 * (st[6]["h"] - st[5]["h"]) * 1e3
+    rows.append(dict(device="LOX pump", m_in=m6, m_out=m6, E_in=m6 * st[5]["h"] + W_p / 1e3,
+                     E_out=mh(6), W=W_p / 1e3, Q=0.0, S_gen=m6 * (st[6]["s"] - st[5]["s"]),
+                     note="friction in the pump", path="5 → 6"))
     return rows
 
 
