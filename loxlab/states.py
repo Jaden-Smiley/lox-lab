@@ -78,8 +78,7 @@ def state_table(plant):
     rho = dv.liquid_mixture_density(fp)
     # pumped liquid: pump work raises h by v·ΔP/η (vented tank throttles it back)
     dh_pump = cfg.pump_delta_P / (rho * cfg.eta_pump) / 1e3
-    on = c.plant_on
-    flow = lambda m: m if on else 0.0
+    flow = lambda m: m      # preview flows even with the plant off
     rows = [
         dict(n=1, name="Intake air", phase="gas", T=c.inlet_T, P=c.inlet_P,
              h=gas_h(c.inlet_T, air["cp"]), s=gas_s(c.inlet_T, c.inlet_P, air["cp"], air["R"]),
@@ -95,7 +94,7 @@ def state_table(plant):
              h=hL, s=sL, m=flow(m_prod)),
         dict(n=6, name="LOX after pump", phase="liquid", T=TL,
              P=ATM + cfg.pump_delta_P, h=hL + dh_pump, s=sL,
-             m=plant.state()["flows"]["lox_pump"]),
+             m=c.lox_pump_mdot),   # pump setting
     ]
     waste = sep["waste"]
     fw = _fracs(waste)

@@ -415,9 +415,17 @@ def dashboard():
                 f"-{f['boil_rocket']:.2f} kg/s boil-off" if f["boil_rocket"] > 0 else None,
                 delta_color="normal", delta_arrow="off")
     m[2].metric("Rocket RP-1", f"{state['rkt_RP1']/1000:,.2f} t")
-    m[3].metric("Power draw", f"{f['power_total']/1e3:,.0f} kW")
+    if plant.controls.plant_on:
+        m[3].metric("Power draw", f"{f['power_total']/1e3:,.0f} kW")
+    else:
+        from loxlab import states as _sts
+        _b = _sts.device_balances(plant)
+        _pw = (_b["compressor"]["W"] + _b["separator"]["W"] + _b["liquefier"]["W"]) / 1e3
+        m[3].metric("Power draw", "0 kW", f"{_pw:,.0f} kW when on", delta_color="off", delta_arrow="off")
     m[4].metric("Energy used", f"{state['E_total']/3.6e9:.2f} MWh")
     pur = state["store_purity"] if state["store_total"] > 1 else state["product_purity"]
+    if np.isnan(pur):   # plant off, empty tank: preview what the settings would give
+        pur = game.achievable_purity(plant.controls)
     m[5].metric("O₂ purity", "—" if np.isnan(pur) else f"{pur:.2%}",
                 None if np.isnan(pur) else ("rocket grade" if pur >= game.ROCKET_GRADE else "below spec"),
                 delta_color="normal" if (not np.isnan(pur) and pur >= game.ROCKET_GRADE) else "inverse",

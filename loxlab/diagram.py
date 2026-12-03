@@ -8,6 +8,8 @@ real composition of each stream; liquid lines animate when a pump runs.
 import math
 import random
 
+from . import devices as dv
+
 C = dict(bg="#070b12", panel="#0d1522", line="#1f2b3d", text="#c8d3e3",
          dim="#6b7a90", accent="#38bdf8", ok="#34d399", warn="#f59e0b",
          err="#ef4444", o2="#60a5fa", n2="#94a3b8", lox="#38bdf8", rp1="#f59e0b")
@@ -18,15 +20,17 @@ def _tag(x, y, text, transient=False):
     return f'<text x="{x}" y="{y}" class="tag" fill="{col}" text-anchor="middle">{text}</text>'
 
 
-def _box(x, y, w, h, title, lines, state):
+def _box(x, y, w, h, title, lines, state, preview=False):
+    """A device box. preview=True: plant is off, values show what *would* happen."""
     border = {"on": C["ok"], "off": C["line"], "warn": C["warn"], "err": C["err"]}[state]
+    dash = ' stroke-dasharray="4 3"' if preview else ""
     out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="{C["panel"]}" '
-           f'stroke="{border}" stroke-width="1.5"/>',
+           f'stroke="{border}" stroke-width="1.5"{dash}/>',
            f'<circle cx="{x+w-10}" cy="{y+10}" r="3.5" fill="{border}"'
            + (' class="blink"' if state in ("warn", "err") else "") + "/>",
            f'<text x="{x+10}" y="{y+17}" class="t">{title}</text>']
     for i, ln in enumerate(lines):
-        out.append(f'<text x="{x+10}" y="{y+36+i*15}" class="v">{ln}</text>')
+        out.append(f'<text x="{x+10}" y="{y+36+i*15}" class="{"vp" if preview else "v"}">{ln}</text>')
     return "\n".join(out)
 
 
@@ -98,11 +102,20 @@ def render_parts(plant, warnings=(), launched=False):
     dev = plant.device_results
     err_comp = any(k == "error" and "Compressor" in m for k, m in warnings)
 
-    comp = dev.get("compressor") if on else None
-    sep = dev.get("separator") if on else None
-    liq = dev.get("liquefier") if on else None
-    purity = sep["purity"] if sep else float("nan")
-    scale = f["plant_scale"]
+    if on:
+        comp, sep, liq = dev.get("compressor"), dev.get("separator"), dev.get("liquefier")
+        scale = f["plant_scale"]
+    else:   # plant off: preview what the current settings would do (shown dimmed)
+        comp = dv.compressor(c.air_mdot, c.pressure_ratio, c.eta_compressor, c.n_stages,
+                             c.intercool, aftercool=True, T_in=c.inlet_T, P_in=c.inlet_P)
+        sep = dv.separator(c.air_mdot, comp["P_exit"], c.recovery, c.eta_separator)
+        liq = dv.liquefier(sep["product"], c.liquefier_fom)
+        scale = 1.0
+    pv = not on
+    purity = sep["purity"]
+    T_max = max(comp["stage_T_out"])
+    too_hot = T_max > 450.0
+    prod_rate = sum(sep["product"].values()) * scale
     kw = lambda W: f"{W*scale/1e3:,.0f} kW"
 
     store_frac = s["store_total"] / cfg.storage_capacity
@@ -139,22 +152,22 @@ def render_parts(plant, warnings=(), launched=False):
     parts.append(_pipe("M980,300 H1082", rp1_pump_on, liquid=True, colour=C["rp1"]))
 
     # --- devices ---
+    if pv:
+        parts.append(f'<text x="190" y="118" class="tag" fill="{C["dim"]}">PLANT OFF · DASHED BOXES '
+                     f'PREVIEW YOUR SETTINGS</text>')
     parts.append(_box(20, 142, 110, 86, "AIR INTAKE",
-                      [f"{c.air_mdot:.1f} kg/s" if on else "idle",
-                       f"{c.inlet_T:.0f} K", f"{c.inlet_P/101325:.2f} atm"],
-                      "on" if on else "off"))
+                      [f"{c.air_mdot:.1f} kg/s", f"{c.inlet_T:.0f} K", f"{c.inlet_P/101325:.2f} atm"],
+                      "on" if on else "off", preview=pv))
     parts.append(_box(190, 140, 120, 90, "COMPRESSOR",
-                      [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg",
-                       kw(comp["W_in"]) if comp else "—",
-                       f"T max {max(comp['stage_T_out']):.0f} K" if comp else ""],
-                      "err" if (on and err_comp) else ("on" if on else "off")))
+                      [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg", kw(comp["W_in"]),
+                       f"T max {math.ceil(T_max)} K" + (" TRIP" if (pv and too_hot) else "")],
+                      "err" if (too_hot or err_comp) else ("on" if on else "off"), preview=pv))
     parts.append(_box(370, 150, 120, 80, "SEPARATOR",
-                      [f"O₂ {purity:.1%}" if sep else "—", kw(sep["W_in"]) if sep else ""],
-                      ("on" if purity >= 0.995 else "warn") if sep else "off"))
+                      [f"O₂ {purity:.1%}", kw(sep["W_in"])],
+                      ("on" if purity >= 0.995 else "warn") if on else "off", preview=pv))
     parts.append(_box(550, 150, 120, 80, "LIQUEFIER",
-                      [kw(liq["W_in"]) if liq else "—",
-                       f"{f['production']*3600:,.0f} kg/h" if on else ""],
-                      "on" if on else "off"))
+                      [kw(liq["W_in"]), f"{prod_rate*3600:,.0f} kg/h"],
+                      "on" if on else "off", preview=pv))
     parts.append(_tank(730, 110, 90, 150, store_frac, C["lox"], "LOX STORAGE TANK",
                        f"{max(s['store_total'], 0):,.0f} kg"))
     parts.append(_box(880, 155, 100, 60, "LOX PUMP",
@@ -222,6 +235,7 @@ def _page(svg):
  svg{{width:100%;height:auto;display:block}}
  .t{{font:600 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['text']};letter-spacing:.06em}}
  .tag{{font:600 9px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.08em}}
+ .vp{{font:italic 400 11px 'JetBrains Mono',ui-monospace,monospace;fill:#64748b}}
  .v{{font:400 11px 'JetBrains Mono',ui-monospace,monospace;fill:{C['accent']}}}
  .flow-liq{{animation:dash 0.9s linear infinite}}
  @keyframes dash{{to{{stroke-dashoffset:-18}}}}
