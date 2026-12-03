@@ -152,3 +152,16 @@ def test_switch_levels_mid_play_and_thermo_tabs():
         assert not at.exception, at.exception
     assert any(tb.label == "THERMO VIEW" for tb in at.tabs)
     assert any("Steady-flow energy equation" in m.value for m in at.markdown)
+
+
+def test_time_warp_sets_tick_size():
+    at = fresh()
+    at.radio[0].set_value("Free Play").run()
+    toggle(at, "Plant").set_value(True).run()
+    at.select_slider[0].set_value("1 h").run()
+    assert not at.exception, at.exception
+    tick(at)
+    assert abs(at.session_state.plant.t - 3600) < 1
+    at.select_slider[0].set_value("1 min").run()
+    tick(at)
+    assert abs(at.session_state.plant.t - 3660) < 1

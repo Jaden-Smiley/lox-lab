@@ -106,6 +106,36 @@ def fmt_clock(t):
     return f"T+ {h:02d}:{m:02d}:{s:02d}"
 
 
+WARP_S = {"1 min": 60, "5 min": 300, "15 min": 900, "30 min": 1800, "1 h": 3600}
+st.session_state.setdefault("warp_speed", "5 min")
+
+
+def warp_seconds():
+    return WARP_S[st.session_state.warp_speed]
+
+
+# The sim clock lives in its own fragment, so moving the time warp slider reruns
+# only this panel. A full-page rerun would pause the clock and redraw everything.
+@st.fragment
+def sim_clock():
+    plant = st.session_state.plant
+    st.markdown('<div class="panel-title">SIM CLOCK</div>', unsafe_allow_html=True)
+    st.select_slider("Time warp (sim time per tick)", options=list(WARP_S), key="warp_speed")
+    c1, c2 = st.columns(2)
+    finished = st.session_state.result is not None
+    if c1.button("⏸ PAUSE" if st.session_state.running else "▶ RUN",
+                 width="stretch", disabled=finished):
+        st.session_state.running = not st.session_state.running
+        st.rerun()
+    if c2.button("⟲ RESET", width="stretch"):
+        new_plant()
+        st.rerun()
+    if st.button("⏭ Step one tick", width="stretch",
+                 disabled=st.session_state.running or finished):
+        plant.step(warp_seconds())
+        st.rerun()
+
+
 # ---------------------------------------------------------------------------
 # Sidebar: main menu
 # ---------------------------------------------------------------------------
@@ -133,25 +163,7 @@ with st.sidebar:
 
     if mode != "Comparison Mode":
         st.markdown("---")
-        st.markdown('<div class="panel-title">SIM CLOCK</div>', unsafe_allow_html=True)
-        speed = st.select_slider("Time warp (sim time per tick)",
-                                 options=["1 min", "5 min", "15 min", "30 min", "1 h"],
-                                 value="5 min")
-        warp = {"1 min": 60, "5 min": 300, "15 min": 900, "30 min": 1800, "1 h": 3600}[speed]
-        c1, c2 = st.columns(2)
-        finished = st.session_state.result is not None
-        if c1.button("⏸ PAUSE" if st.session_state.running else "▶ RUN",
-                     width="stretch", disabled=finished):
-            st.session_state.running = not st.session_state.running
-            st.rerun()
-        if c2.button("⟲ RESET", width="stretch"):
-            new_plant()
-            st.rerun()
-        if st.button("⏭ Step one tick", width="stretch",
-                     disabled=st.session_state.running or finished):
-            plant.step(warp)
-            st.rerun()
-
+        sim_clock()
 
 # ---------------------------------------------------------------------------
 # Comparison mode
@@ -294,7 +306,7 @@ RUNNING = bool(st.session_state.running and st.session_state.result is None)
 def dashboard():
     plant = st.session_state.plant
     if st.session_state.running and st.session_state.result is None:
-        dt = warp
+        dt = warp_seconds()
         if mission:   # don't overshoot the time limit by a whole tick
             dt = min(dt, max(mission.time_limit_h * 3600 - plant.t + 1, 1))
         plant.step(dt)
@@ -664,7 +676,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
             fig.update_layout(height=430, margin=dict(b=120),
                               legend=dict(leg, x=fig.layout.xaxis.domain[0]),
                               legend2=dict(leg, x=fig.layout.xaxis2.domain[0]))
-            st.plotly_chart(fig, width="stretch")
+            st.plotly_chart(fig, width="stretch", key="chart_ts")
             st.caption("Left: each stage moves the air to a higher-pressure line (isobar). The dashed line is the "
                        "ideal (isentropic) stage; the real one ends hotter and further right because entropy is "
                        "generated. Intercooling cools the air back to 300 K at constant pressure. Right: the area "
@@ -678,7 +690,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
             fig.add_scatter(x=t, y=Y[:, IDX["rkt_RP1"]] / 1000, name="Rocket RP-1",
                             line=dict(color=COL["rp1"]))
             fig.update_yaxes(title="Mass (t)")
-            st.plotly_chart(style(fig), width="stretch")
+            st.plotly_chart(style(fig), width="stretch", key="chart_tanks")
         with tabs[3]:
             log = plant.flow_log[::max(1, len(plant.flow_log) // 1500)]
             tl = [r["t"] / 3600 for r in log]
@@ -696,7 +708,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
             fig.update_layout(yaxis=dict(title="Temperature (K)", range=[0, 700]),
                               yaxis2=dict(title="Pressure (bar)", overlaying="y", side="right",
                                           showgrid=False, range=[0, 16], tickvals=[0, 4, 8, 12, 16]))
-            st.plotly_chart(style(fig), width="stretch")
+            st.plotly_chart(style(fig), width="stretch", key="chart_pt")
             st.caption("Tanks are vented and saturated, so their pressure and temperature stay at "
                        "1 atm and 90 K while their mass changes. The plant side changes with your settings.")
         with tabs[4]:
@@ -733,7 +745,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
             fig.add_hline(y=99.5, line=dict(color=COL["warn"], dash="dash"),
                           annotation_text="rocket grade 99.5%", annotation_font_color=COL["warn"])
             fig.update_yaxes(title="O₂ mole fraction (%)")
-            st.plotly_chart(style(fig), width="stretch")
+            st.plotly_chart(style(fig), width="stretch", key="chart_purity")
 
         # live conservation check (validation shown to the player)
         perf = game.performance(plant)
