@@ -539,9 +539,11 @@ Follow the diagram left to right. The circled numbers are state points, listed i
                                              f'font-weight:600;border-bottom:1px solid #334155{x}">{v}</th>')
             chip = lambda txt, col: (f'<span class="chip" style="color:{col};border-color:{col};'
                                      f'margin-right:6px">{txt}</span>')
-            st.markdown(chip("■ CONSERVED: in = out", GREEN) + chip("■ GENERATED: S_gen > 0", ORANGE) +
-                        chip("ṁ colors: air", "#94a3b8") + chip("oxygen", COL["lox"]) +
-                        chip("nitrogen", "#e2e8f0"), unsafe_allow_html=True)
+            st.markdown(chip("■ CONSERVED: in = out", GREEN) + chip("■ GENERATED: S_gen > 0", ORANGE),
+                        unsafe_allow_html=True)
+            st.markdown('<span style="font-size:13px;color:#7d8aa0">Mass flow ṁ is colored by stream: '
+                        '<b style="color:#94a3b8">air</b> · <b style="color:' + COL["lox"] + '">oxygen</b> · '
+                        '<b style="color:#e2e8f0">nitrogen</b></span>', unsafe_allow_html=True)
 
             st.markdown("**State points** (numbers match the circles on the diagram)")
             hdr = "".join(th(h, "left" if h in ("#", "State") else "right")
