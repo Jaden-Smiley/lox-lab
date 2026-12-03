@@ -165,3 +165,20 @@ def test_time_warp_sets_tick_size():
     at.select_slider[0].set_value("1 min").run()
     tick(at)
     assert abs(at.session_state.plant.t - 3660) < 1
+
+
+def test_progress_survives_a_page_reload():
+    at = fresh()
+    sid = at.session_state.game_id
+    toggle(at, "Plant").set_value(True).run()
+    tick(at, 3)
+    t_before = at.session_state.plant.t
+    assert t_before > 0
+    # a brand-new browser session with the same ?game= id picks the game back up
+    at2 = AppTest.from_file(APP, default_timeout=60)
+    at2.query_params["game"] = sid
+    at2.run()
+    assert not at2.exception, at2.exception
+    assert at2.session_state.plant.t == t_before
+    assert at2.session_state.plant.controls.plant_on
+    assert at2.session_state.running is False

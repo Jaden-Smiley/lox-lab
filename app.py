@@ -6,6 +6,7 @@ This file only handles the interface. Physics lives in loxlab/devices.py and
 loxlab/plant.py, and game rules live in loxlab/game.py.
 """
 
+import uuid
 import time
 
 import numpy as np
@@ -92,10 +93,43 @@ def apply_tanks():
         plant.set_initial_storage(st.session_state.cfg_m0 * 1000)
 
 
+# Saved games: if the browser drops its connection or the page reloads, the
+# game is restored from the server (keyed by ?game=... in the URL), paused.
+@st.cache_resource
+def _saved_games():
+    return {}
+
+
+SAVE_KEYS = ("plant", "result", "scrub", "trip", "mode", "mission",
+             "mode_radio", "mission_pick", "warp_speed")
+
+
+def save_game():
+    sid = st.session_state.get("game_id")
+    if not sid:
+        return
+    snap = {k: st.session_state[k] for k in SAVE_KEYS if k in st.session_state}
+    snap.update({k: v for k, v in st.session_state.items() if str(k).startswith(("ctl_", "cfg_"))})
+    store = _saved_games()
+    store[sid] = snap
+    while len(store) > 50:                     # keep the store small
+        store.pop(next(iter(store)))
+
+
 if "plant" not in st.session_state:
-    new_plant()
-    st.session_state.mode = "Mission Mode"
-    st.session_state.mission = game.MISSIONS[0].key
+    sid = st.query_params.get("game")
+    saved = _saved_games().get(sid) if sid else None
+    if saved:
+        for k, v in saved.items():
+            st.session_state[k] = v
+        st.session_state.running = False     # resume paused
+    else:
+        new_plant()
+        st.session_state.mode = "Mission Mode"
+        st.session_state.mission = game.MISSIONS[0].key
+        sid = uuid.uuid4().hex[:12]
+        st.query_params["game"] = sid
+    st.session_state.game_id = sid
 
 plant: Plant = st.session_state.plant
 
@@ -269,6 +303,7 @@ if st.session_state.mode == "Comparison Mode":
             bar.add_bar(x=["Case A", "Case B"], y=vals, name=lab, marker_color=col)
         bar.update_layout(barmode="stack", title="Where the energy went", yaxis_title="MWh")
         g2.plotly_chart(style(bar), width="stretch")
+    save_game()
     st.stop()
 
 
@@ -310,6 +345,7 @@ def dashboard():
         if mission:   # don't overshoot the time limit by a whole tick
             dt = min(dt, max(mission.time_limit_h * 3600 - plant.t + 1, 1))
         plant.step(dt)
+    save_game()
     if check_mission(plant):
         st.rerun()    # full rerun: stops the timer and updates the sidebar
     finished = st.session_state.result is not None
@@ -759,6 +795,7 @@ The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_
 
 
 dashboard()
+save_game()
 
 with st.expander("MODELING ASSUMPTIONS"):
     st.markdown("""
