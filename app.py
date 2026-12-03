@@ -106,6 +106,16 @@ def fmt_clock(t):
     return f"T+ {h:02d}:{m:02d}:{s:02d}"
 
 
+def rerun_fragment():
+    """Rerun only the current fragment; fall back to a normal rerun when this
+    code is running as part of a full script run (e.g. in automated tests)."""
+    from streamlit.errors import StreamlitInvalidLayoutContextError
+    try:
+        st.rerun(scope="fragment")
+    except StreamlitInvalidLayoutContextError:
+        st.rerun()
+
+
 WARP_S = {"1 min": 60, "5 min": 300, "15 min": 900, "30 min": 1800, "1 h": 3600}
 st.session_state.setdefault("warp_speed", "5 min")
 
@@ -114,9 +124,10 @@ def warp_seconds():
     return WARP_S[st.session_state.warp_speed]
 
 
-# The sim clock lives in its own fragment, so moving the time warp slider reruns
-# only this panel. A full-page rerun would pause the clock and redraw everything.
-@st.fragment
+# The sim clock lives in its own fragment, so its controls rerun only this panel.
+# It refreshes itself so the RUN/PAUSE label follows the dashboard (e.g. when a
+# mission ends). Only RESET reruns the whole page.
+@st.fragment(run_every=1.0)
 def sim_clock():
     plant = st.session_state.plant
     st.markdown('<div class="panel-title">SIM CLOCK</div>', unsafe_allow_html=True)
@@ -126,14 +137,14 @@ def sim_clock():
     if c1.button("⏸ PAUSE" if st.session_state.running else "▶ RUN",
                  width="stretch", disabled=finished):
         st.session_state.running = not st.session_state.running
-        st.rerun()
+        rerun_fragment()
     if c2.button("⟲ RESET", width="stretch"):
         new_plant()
         st.rerun()
     if st.button("⏭ Step one tick", width="stretch",
                  disabled=st.session_state.running or finished):
         plant.step(warp_seconds())
-        st.rerun()
+        rerun_fragment()
 
 
 # ---------------------------------------------------------------------------
@@ -299,10 +310,9 @@ def check_mission(plant):
     return True
 
 
-RUNNING = bool(st.session_state.running and st.session_state.result is None)
-
-
-@st.fragment(run_every=0.6 if RUNNING else None)
+# The dashboard refreshes on a fixed timer and only advances the clock while
+# running, so pausing or resuming never needs a full-page rerun.
+@st.fragment(run_every=0.6)
 def dashboard():
     plant = st.session_state.plant
     if st.session_state.running and st.session_state.result is None:
@@ -310,8 +320,7 @@ def dashboard():
         if mission:   # don't overshoot the time limit by a whole tick
             dt = min(dt, max(mission.time_limit_h * 3600 - plant.t + 1, 1))
         plant.step(dt)
-    if check_mission(plant):
-        st.rerun()    # full rerun: stops the timer and updates the sidebar
+    check_mission(plant)
     finished = st.session_state.result is not None
 
     # Header
@@ -381,7 +390,7 @@ Follow the diagram left to right. The circled numbers are state points, listed i
                 elif not st.session_state.running and plant.t == 0:
                     if slot.button("▶ Start the clock", width="stretch"):
                         st.session_state.running = True
-                        st.rerun()
+                        rerun_fragment()
                 else:
                     slot.empty()
             if mission and mission.launch and not finished:
