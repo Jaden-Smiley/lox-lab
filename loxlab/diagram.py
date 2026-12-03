@@ -159,7 +159,7 @@ def render_parts(plant, warnings=(), launched=False):
                       [f"{c.air_mdot:.1f} kg/s", f"{c.inlet_T:.0f} K", f"{c.inlet_P/101325:.2f} atm"],
                       "on" if on else "off", preview=pv))
     parts.append(_box(190, 140, 120, 90, "COMPRESSOR",
-                      [f"PR {c.pressure_ratio:.1f} · {c.n_stages} stg", kw(comp["W_in"]),
+                      [f"P₂/P₁ = {c.pressure_ratio:.1f}", f"{c.n_stages} stage" + ("s" if c.n_stages > 1 else ""), kw(comp["W_in"]),
                        f"T max {math.ceil(T_max)} K" + (" TRIP" if (pv and too_hot) else "")],
                       "err" if (too_hot or err_comp) else ("on" if on else "off"), preview=pv))
     parts.append(_box(370, 140, 120, 90, "SEPARATOR",

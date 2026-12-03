@@ -325,15 +325,15 @@ def dashboard():
     # ---------------------------------------------------------------------------
     with st.expander("👋 NEW HERE? HOW LOX LAB WORKS", expanded=(plant.t == 0 and not finished)):
         st.markdown("""
-**You run the liquid-oxygen plant at a Falcon 9 launch pad.** Rockets burn **LOX** (liquid oxygen) with **RP-1** (kerosene). Kerosene arrives by truck, but LOX has to be made from air. Make it, store it and load it, using as little work as you can.
+**You run the liquid-oxygen plant at a Falcon 9 launch pad.** The rocket burns LOX (liquid oxygen) with RP-1 (kerosene). Kerosene arrives by truck, but LOX has to be made from air. Make it, store it and load it using as little work as you can.
 
-**Follow the diagram left to right. The circled numbers are state points, listed in the THERMO VIEW tab with T, P, h and s:**
-1. **Compressor** (① → ②): raises the air's pressure. Work in = ṁ (h₂ − h₁). Squeezing harder heats the air, and no stage may exceed 450 K (hotter than that, the oil breaks down and seals fail, so it trips). Coolers bring it back to 300 K (③).
-2. **Separator** (③ → ④ + W): the one device you haven't met in class. It **uses power** and splits air into oxygen (blue dots) and nitrogen (gray, vented as W). Pellets inside grab nitrogen, more so at high pressure, so **a higher separator inlet pressure P₃ gives purer oxygen**. Un-mixing lowers entropy, which the second law says takes work. Details in the THERMO VIEW tab.
+Follow the diagram left to right. The circled numbers are state points, listed in the THERMO VIEW tab with T, P, h and s.
+1. **Compressor** (① → ②): raises the air's pressure, with work in = ṁ(h₂ − h₁). Compressing heats the air, and no stage may exceed 450 K (above that the oil breaks down and the seals fail, so it trips). Coolers bring the air back to 300 K (③). With several stages, the pressure rises in steps and the air is cooled between steps, which takes less total work than one big step.
+2. **Separator** (③ → ④ + W): splits the air into oxygen (blue dots) and nitrogen (gray, vented as W). The pellets inside hold nitrogen more strongly at high pressure, so a higher inlet pressure gives purer oxygen. Un-mixing lowers entropy, so by the second law it takes work. More in the THERMO VIEW tab.
 3. **Liquefier** (④ → ⑤): a refrigeration cycle that removes h₄ − h₅ ≈ 400 kJ/kg, cooling the oxygen to 90 K and condensing it. It uses the most work.
-4. **Tanks** (⑤ → ⑥): storage and the rocket are *transient* control volumes. Their mass changes, dm/dt = ṁ_in − ṁ_out, and heat leaking in boils LOX away at Q̇/h_fg.
+4. **Tanks** (⑤ → ⑥): storage and the rocket are transient control volumes. Their mass changes, dm/dt = ṁ_in − ṁ_out, and heat leaking in boils LOX away at Q̇/h_fg.
 
-**How to play:** pick a mission in the sidebar, turn the plant on, start the clock, and adjust the controls. Each mission teaches one idea from the course. You're graded on efficiency (the minimum possible work divided by the work you used), boil-off and time.
+**How to play:** pick a mission in the sidebar, turn the plant on, start the clock, and adjust the controls. Each mission uses one idea from the course. You're graded on efficiency (minimum possible work ÷ work used), boil-off and time.
 """)
 
     with st.container(border=True):
@@ -463,15 +463,17 @@ def dashboard():
                 "a hotter discharge, T₂s = T₁ (P₂/P₁)^((k−1)/k). Any stage above 450 K trips.")
             cc1, cc2 = st.columns(2)
             ctl(cc1.number_input, "Compressor stages", "n_stages", min_value=1, max_value=4, step=1,
-                disabled=finished, help="Splits the pressure ratio evenly between stages.")
+                disabled=finished, help="Number of compression steps. The pressure ratio is split evenly between them.")
             ctl(cc2.checkbox, "Intercooling", "intercool", disabled=finished,
                 help="Cools the air back to 300 K at constant pressure between stages, so each "
                 "stage starts cold. Less work, lower temperatures.")
-            st.caption(f"⚙ This is a **real compressor**, not an ideal one: adiabatic but irreversible. "
-                       f"Its isentropic efficiency η = (h₂s − h₁)/(h₂ − h₁) = **{c.eta_compressor:.2f}** means "
-                       f"it needs **{1/c.eta_compressor:.2f}×** the work of a perfect (isentropic) compressor, "
-                       "and the extra work ends up as hotter air. "
-                       + ("Fixed in missions; adjustable in Free Play." if locked else "Change it under Advanced."))
+            st.caption("**Stages:** the air is compressed in several steps instead of one, and with "
+                       "intercooling it is cooled back to 300 K between steps. Same total pressure ratio, "
+                       "less work, lower peak temperature.")
+            st.caption(f"The compressor is adiabatic but irreversible, with isentropic efficiency "
+                       f"η = (h₂s − h₁)/(h₂ − h₁) = {c.eta_compressor:.2f}. It uses {1/c.eta_compressor:.2f}× the "
+                       "work of an ideal one, and the extra work shows up as hotter air. "
+                       + ("Fixed in missions." if locked else "Adjustable under Advanced."))
         with st.expander("Separator", expanded=True):
             ctl(st.slider, "Oxygen captured (fraction of O₂ in the air)", "recovery", min_value=0.4,
                 max_value=0.95, step=0.05, disabled=finished,
@@ -596,27 +598,26 @@ def dashboard():
             st.markdown(f"""
 **Steady-flow energy equation for each device: Q̇ − Ẇ = ṁ (h_out − h_in)**
 
-**Compressor, stage 1 of {cb['n']}**: a real compressor, adiabatic but irreversible, with isentropic efficiency **η = {c.eta_compressor:.2f}**. Stage pressure ratio r = {s1['r']:.2f}.
-- Ideal (isentropic) exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = **{s1['T2s']:.0f} K**, so an ideal compressor needs w_s = h₂s − h₁ = **{s1['h2s'] - s1['h1']:.1f} kJ/kg**
-- Real exit: η = (h₂s − h₁)/(h₂ − h₁), so T₂ = T₁ + (T₂s − T₁)/η = {s1['T1']:.0f} + {s1['T2s'] - s1['T1']:.1f}/{c.eta_compressor:.2f} = **{s1['T2']:.0f} K** (limit {game.STAGE_T_LIMIT:.0f} K)
-- Real work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = **{s1['w']:.1f} kJ/kg**, which is w_s/η. The extra {s1['w'] - (s1['h2s'] - s1['h1']):.1f} kJ/kg goes into friction and leaves the air {s1['T2'] - s1['T2s']:.0f} K hotter than the ideal case.
-- Entropy rises, s₂ − s₁ = **{s1['s_gen']:.3f} kJ/kg·K** > 0: the irreversibility that costs extra work.
-- All stages: Ẇ_in = **{cb['W']/1e3:,.0f} kW**; coolers reject Q̇ = **{cb['Q_out']/1e3:,.0f} kW** to bring the air back to 300 K.
-- Why a 450 K limit? {game.TRIP_REASON} Intercooled stages each start at 300 K, so each one runs cooler.
+**Compressor, stage 1 of {cb['n']}** (r = {s1['r']:.2f} per stage). Adiabatic, isentropic efficiency η = {c.eta_compressor:.2f}.
+- Ideal exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = {s1['T2s']:.0f} K, which takes w_s = h₂s − h₁ = {s1['h2s'] - s1['h1']:.1f} kJ/kg.
+- Real exit: T₂ = T₁ + (T₂s − T₁)/η = {s1['T1']:.0f} + {s1['T2s'] - s1['T1']:.1f}/{c.eta_compressor:.2f} = {s1['T2']:.0f} K (limit {game.STAGE_T_LIMIT:.0f} K).
+- Real work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = {s1['w']:.1f} kJ/kg, which is w_s/η. The extra {s1['w'] - (s1['h2s'] - s1['h1']):.1f} kJ/kg is friction and leaves the air {s1['T2'] - s1['T2s']:.0f} K hotter.
+- Entropy rises by s₂ − s₁ = {s1['s_gen']:.3f} kJ/kg·K, all of it generated.
+- All stages: Ẇ_in = {cb['W']/1e3:,.0f} kW. The coolers reject Q̇ = {cb['Q_out']/1e3:,.0f} kW to bring the air back to 300 K.
+- The 450 K limit: {game.TRIP_REASON}
 
-**Separator** (③ → ④ + W, the one device not covered in class). It **uses Ẇ = {sb['W']/1e3:,.0f} kW** of power.
-- How it works: {game.SEPARATOR_PHYSICS} Here it receives air at P₃ = **{rows_[2]['P']/1e5:.2f} bar** and makes **{sb['purity']:.1%}** oxygen.
-- Why it needs power: {game.SEPARATOR_WORK}
-- First law: air enters and leaves at 300 K, so Σṁh in = Σṁh out and all {sb['W']/1e3:,.0f} kW of work leaves as heat, Q̇ = Ẇ.
-- Second law: it generates **{ld['Separator']['S_gen']:.3f} kW/K**{rank_sep}, mostly from venting high-pressure gas to 1 atm.
+**Separator** (③ → ④ + W) takes Ẇ = {sb['W']/1e3:,.0f} kW and splits the air into an O₂-rich stream and an N₂-rich vent.
+- {game.SEPARATOR_PHYSICS} Here it gets air at P₃ = {rows_[2]['P']/1e5:.2f} bar and makes {sb['purity']:.1%} oxygen.
+- {game.SEPARATOR_WORK}
+- First law: air enters and leaves at 300 K, so Σṁh in = Σṁh out and all {sb['W']/1e3:,.0f} kW leaves as heat, Q̇ = Ẇ.
+- Second law: it generates {ld['Separator']['S_gen']:.3f} kW/K{rank_sep}, mostly from venting high-pressure gas to 1 atm.
 
-**Liquefier** (a refrigeration cycle; real ones use a compressor, heat exchangers and an expansion turbine): q_L = h₄ − h₅ = **{lb['q_removed']:.0f} kJ/kg** removed, w = **{lb['w']:,.0f} kJ/kg** of work,
-so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = **{T_L/(300-T_L):.2f}**
-(an upper bound; the oxygen is cooled from 300 K, not only at {T_L:.0f} K).
+**Liquefier** (a refrigeration cycle): q_L = h₄ − h₅ = {lb['q_removed']:.0f} kJ/kg removed for w = {lb['w']:,.0f} kJ/kg of work, so COP = q_L/w = {lb['cop']:.2f}.
+The Carnot COP between {T_L:.0f} K and 300 K is T_L/(T_H − T_L) = {T_L/(300-T_L):.2f}, an upper bound (the oxygen is cooled from 300 K, not only at {T_L:.0f} K).
 
-**LOX pump** (incompressible liquid): w = vΔP/η, so h rises by {rows_[5]['h'] - rows_[4]['h']:.2f} kJ/kg. Small, because liquid has a tiny specific volume.
+**LOX pump** (incompressible liquid): w = vΔP/η, so h rises by {rows_[5]['h'] - rows_[4]['h']:.2f} kJ/kg. That is small because liquid has a tiny specific volume.
 
-**Tanks** (transient): boil-off ṁ = Q̇_leak/h_fg = {plant.cfg.rocket_heat_leak/1e3:.0f} kW ÷ 213 kJ/kg = **{plant.cfg.rocket_heat_leak/213.1e3:.2f} kg/s** from the rocket tank.
+**Tanks** (transient): boil-off ṁ = Q̇_leak/h_fg = {plant.cfg.rocket_heat_leak/1e3:.0f} kW ÷ 213 kJ/kg = {plant.cfg.rocket_heat_leak/213.1e3:.2f} kg/s from the rocket tank.
 """)
         with tabs[1]:
             from plotly.subplots import make_subplots
@@ -662,10 +663,10 @@ so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 3
                               legend=dict(leg, x=fig.layout.xaxis.domain[0]),
                               legend2=dict(leg, x=fig.layout.xaxis2.domain[0]))
             st.plotly_chart(fig, width="stretch")
-            st.caption("Left: each stage climbs from the cold isobar toward higher pressure. The dashed line is the "
-                       "ideal (isentropic) stage; the actual one ends hotter and to the right (entropy generated). "
-                       "Intercooling drops back to 300 K along an isobar. Right: the area under the curve is the "
-                       "heat removed; condensing at 90 K moves furthest in s.")
+            st.caption("Left: each stage moves the air to a higher-pressure line (isobar). The dashed line is the "
+                       "ideal (isentropic) stage; the real one ends hotter and further right because entropy is "
+                       "generated. Intercooling cools the air back to 300 K at constant pressure. Right: the area "
+                       "under the curve is the heat removed, and condensing at 90 K covers the most entropy.")
         with tabs[2]:
             fig = go.Figure()
             fig.add_scatter(x=t, y=(Y[:, IDX["store_O2"]] + Y[:, IDX["store_N2"]]) / 1000,
@@ -749,9 +750,9 @@ with st.expander("MODELING ASSUMPTIONS"):
     st.markdown("""
 - **Air** is an ideal gas with constant specific heats (Sonntag Table A.5), 21% O₂ / 79% N₂ (argon lumped with N₂).
 - **Compressor:** adiabatic stages, equal pressure ratio and isentropic efficiency; intercoolers and aftercooler return gas to 300 K. KE and PE neglected everywhere.
-- **Separator (SSSF):** warm, isothermal black box. Minimum work from the ideal-gas entropy of mixing ÷ 2nd-law efficiency. *Purity vs. feed pressure is an assumed curve for game balance, not separation physics.*
-- **Liquefier (SSSF):** minimum work = exergy change from gas at 300 K, 1 atm to saturated liquid, from c_p, T_sat and h_fg only (matches real-fluid CoolProp data within 0.1% for O₂) ÷ figure of merit.
-- **Tanks (transient CVs):** vented at 1 atm, well mixed, saturated. Heat leak boils liquid at Q/h_fg; pump work flashes an equal energy's worth of LOX.
+- **Separator (SSSF):** isothermal black box at 300 K. Work = minimum work (from the entropy of mixing of ideal gases) ÷ second-law efficiency. *Purity vs. inlet pressure is an assumed curve for game balance, not a model of the pellets.*
+- **Liquefier (SSSF):** work = minimum work ÷ efficiency. The minimum is the reversible work to cool gas from 300 K to saturated liquid at 1 atm, found from c_p, T_sat and h_fg (within 0.1% of real-fluid data for O₂).
+- **Tanks (transient CVs):** vented at 1 atm, well mixed, saturated. Heat leak boils liquid at Q/h_fg; the energy a pump adds to the LOX boils off some of it.
 - **Pumps (SSSF):** incompressible, W = ṁ·v·ΔP/η. RP-1 is incompressible at 810 kg/m³.
 - Hardware is scaled for play: 30 t storage, 20 t rocket LOX, 8.5 t RP-1.
 """)

@@ -16,23 +16,19 @@ ROCKET_GRADE = 0.995        # minimum O2 mole fraction for flight LOX
 STAGE_T_LIMIT = 450.0       # K, assumed compressor discharge limit per stage
 
 # Why the limit exists, in one place so every screen says the same thing.
-TRIP_REASON = ("Real air compressors cap discharge temperature at roughly 150 to 200 °C. Hotter "
-               "than that, the lubricating oil breaks down into carbon deposits and the seals and "
-               "valves wear out, so a temperature switch shuts the machine off. LOX Lab uses "
-               "450 K (177 °C).")
+TRIP_REASON = ("Real air compressors limit discharge temperature to roughly 150 to 200 °C. Hotter "
+               "than that, the lubricating oil breaks down and the seals and valves wear out, so a "
+               "temperature switch shuts the machine off. The game uses 450 K (177 °C).")
 SEPARATOR_PHYSICS = (
-    "The separator is a bed of zeolite pellets (pressure swing adsorption). Nitrogen molecules "
-    "stick to the pellets more than oxygen does, and the higher the pressure, the more nitrogen "
-    "sticks. Air pushed through at high pressure leaves the nitrogen behind on the pellets, so "
-    "the gas that comes out is mostly oxygen: **higher separator inlet pressure (P₃) gives purer "
-    "oxygen**. The bed is then dropped to 1 atm to release the nitrogen as the vent stream (W). "
-    "That pressure drop throws away pressure the compressor paid for.")
+    "A separator is a bed of zeolite pellets (pressure swing adsorption). Nitrogen sticks to the "
+    "pellets more than oxygen does, and more so at higher pressure. Air pushed through at high "
+    "pressure leaves its nitrogen behind, so mostly oxygen comes out. That is why a higher inlet "
+    "pressure P₃ gives purer oxygen. The bed is then dropped to 1 atm to release the nitrogen as "
+    "the vent stream (W), which throws away pressure the compressor paid for.")
 SEPARATOR_WORK = (
-    "Un-mixing takes work. Mixing air is irreversible, so sorting it back into oxygen and "
-    "nitrogen lowers the gas's entropy, and by the second law that can't happen for free: "
-    "the least work possible is W_min = T₀ × (entropy decrease). A real separator's valves, "
-    "blowers and controls use several times that minimum (here, minimum ÷ separator efficiency), "
-    "and all of it ends up as heat to the surroundings.")
+    "A separator uses power because un-mixing lowers entropy. Mixing is irreversible, so sorting "
+    "air back into oxygen and nitrogen needs work: at least W_min = T₀ × (entropy decrease). A real "
+    "separator uses W_min ÷ its efficiency, and all of that work leaves as heat.")
 J_PER_KWH = 3.6e6
 
 
@@ -66,9 +62,10 @@ MISSIONS = [
             concept="Isentropic compression and isentropic efficiency"),
     Mission("lean_machine", "03 · LEAN MACHINE",
             "Electricity is expensive tonight. Make 10,000 kg of LOX at 90% purity or better "
-            "using no more than 9.0 MWh of work. Splitting compression into stages with "
-            "intercooling (cooling back to 300 K at constant pressure) brings it closer to "
-            "isothermal and cuts the work. Compare the stages on the T–s DIAGRAM tab.",
+            "using no more than 9.0 MWh of work. A stage is one compression step. Splitting the "
+            "compression into stages and cooling the air back to 300 K between them "
+            "(intercooling) brings it closer to isothermal compression and cuts the work. "
+            "Compare the stage counts on the T–s DIAGRAM tab.",
             8.0, ["Storage ≥ 10,000 kg", "Storage purity ≥ 90%", "Energy ≤ 9.0 MWh"],
             concept="Multistage compression with intercooling"),
     Mission("launch_window", "04 · LAUNCH WINDOW",
@@ -188,7 +185,7 @@ def warnings(plant, purity_matters=True):
                     f"{STAGE_T_LIMIT:.0f} K limit. Add stages or intercooling."))
     if not math.isnan(s["product_purity"]) and c.inlet_P < 0.95 * 101_325 and c.plant_on:
         out.append(("info", f"Low intake pressure ({c.inlet_P/101_325:.2f} atm) lowers the "
-                    "separator feed pressure and therefore purity."))
+                    "separator inlet pressure, and so the purity."))
     f = s["flows"]
     if c.plant_on and f["plant_scale"] < 0.999:
         out.append(("warn", "Storage full: plant throttled to match outflow."))
@@ -198,7 +195,7 @@ def warnings(plant, purity_matters=True):
         out.append(("warn", f"Rocket LOX boiling off at {f['boil_rocket']:.2f} kg/s with no top-off."))
     if purity_matters and c.plant_on and s["product_purity"] < ROCKET_GRADE:
         out.append(("info", f"Product purity {s['product_purity']:.2%} is below rocket grade "
-                    f"(needs pressure ratio ≳ 10.25)."))
+                    f"(needs a pressure ratio of about 10.25 or more)."))
     return out
 
 
@@ -268,10 +265,10 @@ def next_step(mission_key, plant, running):
     if not c.plant_on and store < 1 and rkt < 1:
         if mission_key in ("rocket_grade", "launch_window") and achievable_purity(c) < ROCKET_GRADE:
             return ("**Set up first:** under Compressor, raise **Pressure ratio** to about 10.3 and set "
-                    "**Stages** to 3. Low-purity LOX made now would dilute your tank. Then turn the plant on.")
+                    "**Compressor stages** to 3. Low-purity LOX made now would dilute your tank. Then turn the plant on.")
         if mission_key == "lean_machine" and (c.pressure_ratio > 5.5 or c.n_stages < 3):
             return ("**Set up first:** purity only needs 90%, so lower **Pressure ratio** to about 5, set "
-                    "**Stages** to 3 and **Oxygen captured** to 0.95. Then turn the plant on.")
+                    "**Compressor stages** to 3 and **Oxygen captured** to 0.95. Then turn the plant on.")
         return "Turn the plant on to start making LOX from air (button below, or the **Plant** switch under Plant Controls)."
     if not running and plant.t == 0:
         return ("Start the clock (button below, or **▶ RUN** in the sidebar). Use the **Time warp** slider to "
@@ -281,7 +278,7 @@ def next_step(mission_key, plant, running):
                 "pressure ratio vs. purity, stages vs. compressor temperature, loading time vs. boil-off.")
     pur = s["product_purity"]
     if mission_key == "first_light":
-        return (f"LOX is collecting in storage ({store:,.0f} of 5,000 kg). Raise **Air flow** to make it faster.")
+        return (f"LOX is collecting in storage ({store:,.0f} of 5,000 kg). Raise **Air mass flow** to make it faster.")
     if mission_key == "rocket_grade":
         if c.plant_on and pur < ROCKET_GRADE:
             return (f"Your oxygen is {pur:.1%} pure; flight needs 99.5%. Raise the **Pressure ratio** to about "
@@ -292,7 +289,7 @@ def next_step(mission_key, plant, running):
         return f"Rocket-grade LOX is flowing. Keep going until storage holds 10,000 kg ({store:,.0f} now)."
     if mission_key == "lean_machine":
         return (f"Energy used: {s['E_total']/3.6e9:.2f} of 9.0 MWh. Purity only needs 90%, so try a lower "
-                "**Pressure ratio** (~5), **3 stages** and higher **Oxygen captured**.")
+                "**Pressure ratio** (about 5), 3 stages and a higher **Oxygen captured**.")
     if mission_key == "launch_window":
         need = cfg.rocket_lox_capacity * 1.03
         if all(ok for _, ok in launch_checks(plant)):
