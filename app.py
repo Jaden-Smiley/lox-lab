@@ -467,13 +467,18 @@ def dashboard():
             ctl(cc2.checkbox, "Intercooling", "intercool", disabled=finished,
                 help="Cools the air back to 300 K at constant pressure between stages, so each "
                 "stage starts cold. Less work, lower temperatures.")
+            st.caption(f"⚙ This is a **real compressor**, not an ideal one: adiabatic but irreversible. "
+                       f"Its isentropic efficiency η = (h₂s − h₁)/(h₂ − h₁) = **{c.eta_compressor:.2f}** means "
+                       f"it needs **{1/c.eta_compressor:.2f}×** the work of a perfect (isentropic) compressor, "
+                       "and the extra work ends up as hotter air. "
+                       + ("Fixed in missions; adjustable in Free Play." if locked else "Change it under Advanced."))
         with st.expander("Separator", expanded=True):
             ctl(st.slider, "Oxygen captured (fraction of O₂ in the air)", "recovery", min_value=0.4,
                 max_value=0.95, step=0.05, disabled=finished,
                 help="Capturing more of the oxygen means less air to compress per kg of LOX. The "
                 "separator uses power either way; see THERMO VIEW for why.")
         if locked:
-            st.caption(f"Fixed equipment in missions: compressor isentropic efficiency {c.eta_compressor:.2f}; "
+            st.caption(f"Fixed equipment in missions: compressor η = {c.eta_compressor:.2f}; "
                        f"separator and liquefier use {c.eta_separator:.0%} and {c.liquefier_fom:.0%} efficiency, "
                        "meaning actual work = ideal work ÷ efficiency. "
                        "Intake air 300 K, 1 atm.")
@@ -591,10 +596,10 @@ def dashboard():
             st.markdown(f"""
 **Steady-flow energy equation for each device: Q̇ − Ẇ = ṁ (h_out − h_in)**
 
-**Compressor, stage 1 of {cb['n']}** (adiabatic): stage pressure ratio r = {s1['r']:.2f}
-- Isentropic exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = **{s1['T2s']:.0f} K**
-- Actual exit: T₂ = T₁ + (T₂s − T₁)/η = **{s1['T2']:.0f} K** (limit {game.STAGE_T_LIMIT:.0f} K)
-- Work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = **{s1['w']:.1f} kJ/kg**
+**Compressor, stage 1 of {cb['n']}**: a real compressor, adiabatic but irreversible, with isentropic efficiency **η = {c.eta_compressor:.2f}**. Stage pressure ratio r = {s1['r']:.2f}.
+- Ideal (isentropic) exit: T₂s = T₁ r^((k−1)/k) = {s1['T1']:.0f} × {s1['r']:.2f}^0.286 = **{s1['T2s']:.0f} K**, so an ideal compressor needs w_s = h₂s − h₁ = **{s1['h2s'] - s1['h1']:.1f} kJ/kg**
+- Real exit: η = (h₂s − h₁)/(h₂ − h₁), so T₂ = T₁ + (T₂s − T₁)/η = {s1['T1']:.0f} + {s1['T2s'] - s1['T1']:.1f}/{c.eta_compressor:.2f} = **{s1['T2']:.0f} K** (limit {game.STAGE_T_LIMIT:.0f} K)
+- Real work: w = h₂ − h₁ = {s1['h2']:.1f} − {s1['h1']:.1f} = **{s1['w']:.1f} kJ/kg**, which is w_s/η. The extra {s1['w'] - (s1['h2s'] - s1['h1']):.1f} kJ/kg goes into friction and leaves the air {s1['T2'] - s1['T2s']:.0f} K hotter than the ideal case.
 - Entropy rises, s₂ − s₁ = **{s1['s_gen']:.3f} kJ/kg·K** > 0: the irreversibility that costs extra work.
 - All stages: Ẇ_in = **{cb['W']/1e3:,.0f} kW**; coolers reject Q̇ = **{cb['Q_out']/1e3:,.0f} kW** to bring the air back to 300 K.
 - Why a 450 K limit? {game.TRIP_REASON} Intercooled stages each start at 300 K, so each one runs cooler.
@@ -627,7 +632,7 @@ so COP = q_L/w = **{lb['cop']:.2f}**. The Carnot limit between {T_L:.0f} K and 3
                                 name="isentropic (ideal)", showlegend=(i == 0), row=1, col=1)
             for i, ((sa, ta), (sb_, tb)) in enumerate(ts["actual"]):
                 fig.add_scatter(x=[sa, sb_], y=[ta, tb], mode="lines+markers", line=dict(color=COL["comp"], width=3),
-                                name="actual compression", showlegend=(i == 0), row=1, col=1)
+                                name=f"real compressor (η = {plant.controls.eta_compressor:.2f})", showlegend=(i == 0), row=1, col=1)
             for i, pts in enumerate(ts["coolers"]):
                 fig.add_scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], mode="lines",
                                 line=dict(color=COL["lox"], width=2), name="cooling at constant P",
