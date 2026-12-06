@@ -410,7 +410,7 @@ def render_parts(plant, warnings=(), launched=False, tripped=False, go=False):
         ("O₂ BELOW 99.5%", "warn" if (on and purity < 0.995) else "off"),
         ("STORAGE EMPTY" if starved else "STORAGE FULL",
          "warn" if (starved or store_frac >= 0.99) else "off"),
-        ("ROCKET BOIL-OFF", "warn" if boiling else "off"),
+        ("ROCKET BOIL-OFF", "warn" if (boiling and not lox_pump_on) else "off"),   # matches the game warning
         ("LIFTOFF" if launched else ("GO FOR LAUNCH" if go else "LAUNCH: NO-GO"),
          "ok" if (launched or go) else "off"),
     ]
@@ -451,7 +451,7 @@ def render_parts(plant, warnings=(), launched=False, tripped=False, go=False):
         row.append(_stage(i, cx, Y, r, T_out[i], on, pv))
     row.append(_pipe(f"M{x_prev},{Y} H512", tcol(300.0)))
     # state points 1, 2 (hottest discharge, before the last cooler), 3 (into separator)
-    row.append(_state_pt("1", 98, Y - 46))
+    row.append(_state_pt("1", 100, Y + 34))
     cx_last = zx0 + u * (n - 1) + r + 2
     row.append(_state_pt("2", cx_last + r + 14, Y - 26))
     row.append(_state_pt("3", 498, Y - 30))
