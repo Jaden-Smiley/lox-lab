@@ -8,6 +8,8 @@ loxlab/plant.py, and game rules live in loxlab/game.py.
 
 import copy
 import math
+import os
+import sys
 import uuid
 import time
 
@@ -17,8 +19,25 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-from loxlab import diagram, game
-from loxlab.plant import Plant, Config, Controls
+
+def _forget_old_loxlab():
+    """Streamlit reruns the newest app.py but keeps the modules it imported
+    before, so after a redeploy loxlab could still be the old code. If any
+    loxlab file changed since it was imported, drop the old copy so this run
+    imports the new one."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loxlab")
+    newest = max(os.path.getmtime(os.path.join(folder, f))
+                 for f in os.listdir(folder) if f.endswith(".py"))
+    pkg = sys.modules.get("loxlab")
+    if pkg is None or getattr(pkg, "SOURCE_MTIME", None) != newest:
+        for name in [n for n in sys.modules if n == "loxlab" or n.startswith("loxlab.")]:
+            del sys.modules[name]
+
+
+_forget_old_loxlab()
+
+from loxlab import diagram, game  # noqa: E402  (after the check above)
+from loxlab.plant import Plant, Config, Controls  # noqa: E402
 
 st.set_page_config(page_title="LOX Lab", page_icon="🚀", layout="wide")
 
