@@ -455,7 +455,9 @@ Follow the diagram left to right. The circled numbers are state points, listed i
     for kind, msg in warns:
         {"error": st.error, "warn": st.warning, "info": st.info}[kind](msg)
 
-    diagram.show(plant, warns, launched=(st.session_state.result or {}).get("kind") == "launch")
+    diagram.show(plant, warns, launched=(st.session_state.result or {}).get("kind") == "launch",
+                 tripped=bool(st.session_state.trip),
+                 go=all(ok for _, ok in game.launch_checks(plant)))
 
     f = state["flows"]
     m = st.columns(6)

@@ -5,26 +5,15 @@
 <!-- Persistent plant schematic. Streamlit sends new SVG pieces every tick; only
      the pieces that changed are swapped, so the frame never reloads and the
      molecule animations keep running smoothly. -->
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
   html, body { margin: 0; background: #070b12; overflow: hidden; }
   svg { width: 100%; height: auto; display: block; }
-  .t { font: 600 13px 'JetBrains Mono', ui-monospace, monospace; fill: #c8d3e3; letter-spacing: .02em; }
-  .tag { font: 600 11px 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .08em; }
-  .vp { font: italic 400 13px 'JetBrains Mono', ui-monospace, monospace; fill: #64748b; }
-  .v { font: 400 13px 'JetBrains Mono', ui-monospace, monospace; fill: #38bdf8; }
-  .flow-liq { animation: dash 0.9s linear infinite; }
-  @keyframes dash { to { stroke-dashoffset: -18; } }
-  .blink { animation: blink 1s steps(2) infinite; }
-  .liftoff { animation: lift 6s cubic-bezier(.55,0,.9,.35) .8s forwards; }
-  @keyframes lift { to { transform: translateY(-900px); } }
-  .flame { animation: flick .12s steps(2) infinite; }
-  @keyframes flick { 50% { opacity: .55; } }
-  @keyframes blink { 50% { opacity: .2; } }
+  /* drawing styles live inside the SVG itself (loxlab/diagram.py STYLE) */
 </style>
 </head>
 <body>
-<svg id="plant" viewBox="0 0 1180 420" xmlns="http://www.w3.org/2000/svg"></svg>
+<svg id="plant" viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg"></svg>
 <script>
   const svg = document.getElementById("plant");
   let previous = [];
