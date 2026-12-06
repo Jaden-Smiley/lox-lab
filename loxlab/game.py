@@ -13,7 +13,8 @@ from .plant import Plant, Config, Controls
 from . import validation as val
 
 ROCKET_GRADE = 0.995        # minimum O2 mole fraction for flight LOX
-STAGE_T_LIMIT = 450.0       # K, assumed compressor discharge limit per stage
+STAGE_T_LIMIT = 450.0
+STARVED_KG = 150.0          # the LOX pump runs short once storage holds less than this       # K, assumed compressor discharge limit per stage
 
 # Why the limit exists, in one place so every screen says the same thing.
 TRIP_REASON = ("Real air compressors limit discharge temperature to roughly 150 to 200 °C. Hotter "
@@ -112,15 +113,26 @@ def _ge(x, lim):
     return (not math.isnan(x)) and x >= lim
 
 
+LEAN_BUDGET_MWH = 9.0
+
+
 def mission_status(mission_key, plant):
-    """'active', 'success' or 'failed' (time ran out)."""
+    """'active', 'success' or 'failed' (time ran out, or the mission can no longer be won)."""
+    return mission_outcome(mission_key, plant)[0]
+
+
+def mission_outcome(mission_key, plant):
+    """(status, reason). status is 'active', 'success' or 'failed'."""
     m = MISSION_BY_KEY[mission_key]
     met = all(ok for _, ok in objectives(mission_key, plant))
     if not m.launch and met:
-        return "success"
+        return "success", ""
+    if mission_key == "lean_machine" and plant.state()["E_total"] / 3.6e9 > LEAN_BUDGET_MWH:
+        return "failed", (f"Energy budget used up: {plant.state()['E_total'] / 3.6e9:.2f} MWh spent before "
+                          "storage reached 10,000 kg. Energy only goes up, so this run can't be won.")
     if plant.t > m.time_limit_h * 3600:
-        return "failed"
-    return "active"
+        return "failed", f"Time limit T+{m.time_limit_h:.0f} h reached."
+    return "active", ""
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +175,8 @@ def scorecard(plant, delivered_kg=None, time_limit_h=None):
     rows = [
         ("Efficiency (ideal work ÷ actual work)", f"{p['pad_efficiency']:.1%}",
          grade(p["pad_efficiency"], (0.22, 0.19, 0.15))),
-        ("Specific energy", f"{p['specific_energy_kwh']:.2f} kWh/kg", None),
+        ("Specific energy", "— (no LOX made)" if math.isnan(p["specific_energy_kwh"])
+         else f"{p['specific_energy_kwh']:.2f} kWh/kg", None),
         ("Boil-off loss", f"{p['boiloff_fraction']:.1%}",
          grade(p["boiloff_fraction"], (0.03, 0.06, 0.10), higher_is_better=False)),
     ]
@@ -189,7 +202,7 @@ def warnings(plant, purity_matters=True):
     f = s["flows"]
     if c.plant_on and f["plant_scale"] < 0.999:
         out.append(("warn", "Storage full: plant throttled to match outflow."))
-    if c.lox_pump_on and s["store_total"] < 1.0 and f["lox_pump"] < c.lox_pump_mdot * 0.99:
+    if c.lox_pump_on and s["store_total"] < STARVED_KG and f["lox_pump"] < c.lox_pump_mdot * 0.99:
         out.append(("warn", "LOX pump starved: storage tank empty."))
     if s["rkt_lox_total"] > 1.0 and not c.lox_pump_on:
         out.append(("warn", f"Rocket LOX boiling off at {f['boil_rocket']:.2f} kg/s with no top-off."))
@@ -224,13 +237,14 @@ def run_scenario(controls: dict, max_hours=14.0, target_store=None, dt=600.0):
     perf = performance(plant, delivered_kg=s["rkt_lox_total"])
     from . import devices as dv
     w = {"O2": s["rkt_O2"], "N2": s["rkt_N2"]}
-    m_r = max(s["rkt_lox_total"], 1e-9)
-    rho = dv.liquid_mixture_density({k: v / m_r for k, v in w.items()})
+    m_r = s["rkt_lox_total"]
+    rho = dv.liquid_mixture_density({k: v / m_r for k, v in w.items()}) if m_r > 1e-6 else float("nan")
     return plant, dict(
         reached=t_store is not None,
         time_to_fill_h=(t_store / 3600) if t_store else float("nan"),
         total_time_h=plant.t / 3600, rocket_lox=s["rkt_lox_total"],
-        rocket_lox_volume_m3=s["rkt_lox_total"] / rho,
+        rocket_lox_volume_m3=s["rkt_lox_total"] / rho if m_r > 1e-6 else 0.0,
+        trips=bool(comp and max(comp["stage_T_out"]) > STAGE_T_LIMIT),
         purity=s["rkt_purity"],
         feed_pressure_bar=comp["P_exit"] / 1e5 if comp else float("nan"),
         discharge_T=max(comp["stage_T_out"]) if comp else float("nan"),
@@ -255,6 +269,17 @@ def achievable_purity(controls):
     """Product purity the current settings would give (plant on or off)."""
     from . import devices as dv
     return dv.achievable_purity(controls.inlet_P * controls.pressure_ratio)
+
+
+def _best_refill_purity(plant, fill_purity=0.999):
+    """Storage purity if the rest of the tank were filled with LOX of this mole purity."""
+    from . import properties as pr
+    from .plant import mole_purity
+    s, cap = plant.state(), plant.cfg.storage_capacity
+    room = max(cap - s["store_total"], 0.0)
+    x = fill_purity
+    w_o2 = x * pr.O2["M"] / (x * pr.O2["M"] + (1 - x) * pr.N2["M"])
+    return mole_purity(s["store_O2"] + room * w_o2, s["store_N2"] + room * (1 - w_o2))
 
 
 def next_step(mission_key, plant, running):
@@ -284,6 +309,10 @@ def next_step(mission_key, plant, running):
             return (f"Your oxygen is {pur:.1%} pure; flight needs 99.5%. Raise the **Pressure ratio** to about "
                     "10.3 and use **3 stages** so the compressor stays under 450 K.")
         if store > 1 and s["store_purity"] < ROCKET_GRADE:
+            if _best_refill_purity(plant) < ROCKET_GRADE:
+                return ("The tank was diluted by early, lower-purity LOX, and even filling the rest of it with "
+                        "rocket-grade LOX can't bring it back to 99.5%. Turn on the **LOX pump** to empty the "
+                        "diluted LOX into the rocket, then refill storage. Or press **⟲ RESET** and set up first.")
             return ("The tank was diluted by early, lower-purity LOX. Keep making rocket-grade LOX "
                     "until the tank's average climbs back over 99.5%.")
         return f"Rocket-grade LOX is flowing. Keep going until storage holds 10,000 kg ({store:,.0f} now)."

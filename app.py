@@ -6,6 +6,8 @@ This file only handles the interface. Physics lives in loxlab/devices.py and
 loxlab/plant.py, and game rules live in loxlab/game.py.
 """
 
+import copy
+import math
 import uuid
 import time
 
@@ -33,6 +35,10 @@ h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"]
 [data-testid="stMetricValue"] { font-size:1.5rem; color:#e2e8f0; }
 [data-testid="stMetricLabel"] { color:#7d8aa0; font-size:.85rem; }
 [data-testid="stMetric"] { background:#0d1522; border:1px solid #1f2b3d; border-radius:8px; padding:10px 14px; }
+/* The row of six readouts wraps onto two lines on narrower screens instead of
+   clipping its text (each readout keeps room for its label and number). */
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) { flex-wrap: wrap; row-gap: .6rem; }
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) > [data-testid="stColumn"] { min-width: 10.5rem; }
 .clock { font-family:'JetBrains Mono',monospace; font-size:2rem; color:#38bdf8; text-align:right; }
 .chip { display:inline-block; font-family:'JetBrains Mono',monospace; font-size:.85rem;
         padding:3px 10px; border-radius:999px; border:1px solid; margin-right:6px; }
@@ -120,9 +126,13 @@ if "plant" not in st.session_state:
     sid = st.query_params.get("game")
     saved = _saved_games().get(sid) if sid else None
     if saved:
-        for k, v in saved.items():
+        # A copy, under a new id: a link shared from the address bar gives the
+        # other person their own game instead of driving the same plant.
+        for k, v in copy.deepcopy(saved).items():
             st.session_state[k] = v
         st.session_state.running = False     # resume paused
+        sid = uuid.uuid4().hex[:12]
+        st.query_params["game"] = sid
     else:
         new_plant()
         st.session_state.mode = "Mission Mode"
@@ -166,7 +176,11 @@ def sim_clock():
         st.rerun()
     if st.button("⏭ Step one tick", width="stretch",
                  disabled=st.session_state.running or finished):
-        plant.step(warp_seconds())
+        dt = warp_seconds()
+        m = game.MISSION_BY_KEY.get(st.session_state.mission) if st.session_state.mode == "Mission Mode" else None
+        if m:   # don't jump past the time limit
+            dt = min(dt, max(m.time_limit_h * 3600 - plant.t + 1, 1))
+        plant.step(dt)
         st.rerun()
 
 
@@ -240,7 +254,7 @@ if st.session_state.mode == "Comparison Mode":
         rows = [
             ("Separator feed pressure (bar)", "feed_pressure_bar", "{:.2f}"),
             ("Peak compressor discharge T (K)", "discharge_T", "{:.0f}"),
-            ("Tank pressure / temperature", None, "1.01 bar / 90.2 K (saturated LOX)"),
+            ("Tank P / T (saturated LOX)", None, "1.01 bar / 90.2 K"),
             ("Time to make the load (h)", "time_to_fill_h", "{:.2f}"),
             ("Rocket LOX loaded (kg)", "rocket_lox", "{:,.0f}"),
             ("Rocket LOX volume (m³)", "rocket_lox_volume_m3", "{:.2f}"),
@@ -258,17 +272,33 @@ if st.session_state.mode == "Comparison Mode":
             ("Mass conservation error", "mass_closure", "{:.1e}"),
             ("Energy conservation error", "energy_closure", "{:.1e}"),
         ]
+        def cell(key_, v, fmt):
+            if isinstance(v, float) and math.isnan(v):
+                return "not reached in 14 h" if key_ == "time_to_fill_h" else "—"
+            return fmt.format(v)
+
         table = []
         for label, key_, fmt in rows:
             if key_ is None:
                 table.append((label, fmt, fmt, "—")); continue
             va, vb = ma[key_], mb[key_]
-            diff = "—" if "conservation" in label else (fmt.format(vb - va) if fmt != "{:,.0f}" else f"{vb - va:+,.0f}")
-            if diff != "—" and not diff.startswith("-") and not diff.startswith("+"):
-                diff = "+" + diff
-            table.append((label, fmt.format(va), fmt.format(vb), diff))
+            if "conservation" in label or any(isinstance(v, float) and math.isnan(v) for v in (va, vb)):
+                diff = "—"
+            else:
+                diff = fmt.format(vb - va) if fmt != "{:,.0f}" else f"{vb - va:+,.0f}"
+                if not diff.startswith(("-", "+")):
+                    diff = "+" + diff
+            table.append((label, cell(key_, va, fmt), cell(key_, vb, fmt), diff))
         df = pd.DataFrame(table, columns=["Metric", "Case A", "Case B", "B − A"])
         st.dataframe(df, hide_index=True, width="stretch")
+        for name_, mm in (("A", ma), ("B", mb)):
+            if mm["trips"]:
+                st.error(f"Case {name_}: a compressor stage reaches {mm['discharge_T']:.0f} K, above the "
+                         f"{game.STAGE_T_LIMIT:.0f} K limit. In the game this compressor would trip; it is "
+                         "simulated here anyway so you can compare. Add stages or lower the pressure ratio.")
+            if not mm["reached"]:
+                st.warning(f"Case {name_} couldn't make a full rocket load within 14 h, so its rocket "
+                           "was never loaded.")
         if not ma["purity"] >= game.ROCKET_GRADE or not mb["purity"] >= game.ROCKET_GRADE:
             st.warning("A case below 99.5% purity would be scrubbed in Mission 04.")
 
@@ -322,12 +352,11 @@ def check_mission(plant):
     """Mark the mission complete or failed; returns True if it just ended."""
     if not mission or st.session_state.result is not None:
         return False
-    status = game.mission_status(mission.key, plant)
+    status, reason = game.mission_outcome(mission.key, plant)
     if status == "success":
         st.session_state.result = dict(kind="goal", ok=True)
     elif status == "failed":
-        st.session_state.result = dict(kind="timeout", ok=False,
-                                       reason=f"Time limit T+{mission.time_limit_h:.0f} h reached.")
+        st.session_state.result = dict(kind="timeout", ok=False, reason=reason)
     else:
         return False
     st.session_state.running = False
@@ -423,6 +452,8 @@ Follow the diagram left to right. The circled numbers are state points, listed i
             if mission and mission.launch and not finished:
                 checks = game.launch_checks(plant)
                 go_ = all(ok for _, ok in checks)
+                if go_:
+                    st.session_state.scrub = None      # an old scrub no longer applies
                 st.markdown(f'<span class="chip" style="color:{COL["ok"] if go_ else COL["err"]};'
                             f'border-color:{COL["ok"] if go_ else COL["err"]}">'
                             f'{"GO FOR LAUNCH" if go_ else "NO-GO"}</span>', unsafe_allow_html=True)

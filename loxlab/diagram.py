@@ -254,9 +254,9 @@ def _dewar(frac, mass_kg, pv_full):
         out.append(f'<line x1="676" y1="{top + h - fh:.1f}" x2="744" y2="{top + h - fh:.1f}" stroke="#e0f2fe" '
                    f'stroke-width="2" clip-path="url(#cDewar)" opacity=".8"/>')
     out.append(f'<path d="M664,520 q46,26 92,0 v10 q-46,22 -92,0 Z" fill="#e2eef7" opacity=".55"/>')    # frost
-    out.append(_txt(710, 460, f"{mass_kg / 1000:,.1f} t", "big", "middle"))
+    out.append(_txt(710, 460, f"{mass_kg / 1000:,.1f} t", "big", "middle", extra=' data-over="1"'))
     if pv_full:
-        out.append(_txt(710, 486, "FULL", "tag", "middle", C["warn"], ' class="blink"'))
+        out.append('<g class="blink">' + _txt(710, 486, "FULL", "tag", "middle", C["warn"], ' data-over="1"') + "</g>")
     return "".join(out)
 
 
@@ -465,8 +465,8 @@ def render_parts(plant, warnings=(), launched=False, tripped=False, go=False):
     row.append(_txt(660, 63, "N₂ VENT (W)", "s"))
     row.append(_separator(on))
     pur_col = C["dim"] if pv else (C["ok"] if purity >= 0.995 else C["warn"])
-    row.append(_txt(556, 270, f"in {comp['P_exit'] / 1e5:.1f} bar", vcls, "middle"))
-    row.append(_txt(556, 290, f"O₂ {purity:.1%}", vcls, "middle", None if pv else pur_col))
+    row.append(_txt(556, 278, f"in {comp['P_exit'] / 1e5:.1f} bar", vcls, "middle"))
+    row.append(_txt(556, 297, f"O₂ {purity:.1%}", vcls, "middle", None if pv else pur_col))
 
     # product gas to the cold box
     row.append(_pipe(f"M600,{Y} H652", C["o2"] if on else C["line"]))
@@ -479,11 +479,11 @@ def render_parts(plant, warnings=(), launched=False, tripped=False, go=False):
     # power bars: share of the plant's total power, one per device
     W = [comp["W_in"] * scale, sep["W_in"] * scale, liq["W_in"] * scale]
     Wt = sum(W) or 1.0
-    row.append(_bar(112, 302, 260, W[0] / Wt, W[0] / 1e3, pv))
-    row.append(_bar(506, 302, 40, W[1] / Wt * 2, W[1] / 1e3, pv))
-    row.append(_bar(652, 302, 34, W[2] / Wt * 1.3, W[2] / 1e3, pv))
+    row.append(_bar(112, 307, 260, W[0] / Wt, W[0] / 1e3, pv))
+    row.append(_bar(506, 307, 40, W[1] / Wt * 2, W[1] / 1e3, pv))
+    row.append(_bar(652, 307, 34, W[2] / Wt * 1.3, W[2] / 1e3, pv))
     for x, lab in ((290, "STEADY FLOW"), (556, "STEADY FLOW"), (706, "STEADY FLOW")):
-        row.append(_txt(x, 330, lab, "tag", "middle", C["dim"]))
+        row.append(_txt(x, 333, lab, "tag", "middle", C["dim"]))
     parts.append(f'<g class="{"pv" if pv else ""}">' + "".join(row) + "</g>")
 
     # molecules ride on top of the gas pipes
@@ -501,7 +501,7 @@ def render_parts(plant, warnings=(), launched=False, tripped=False, go=False):
     # --- liquid side: storage, pumps, rocket ---------------------------------
     liq_parts = []
     # liquefier -> storage
-    liq_parts.append(_pipe("M780,260 V336 H710 V352", C["lox"] if on else C["line"], 5, flow=on))
+    liq_parts.append(_pipe("M780,260 V344 H740 V360", C["lox"] if on else C["line"], 5, flow=on))
     liq_parts.append(_state_pt("5", 808, 284))
     liq_parts.append(_valve(780, 318, on, vertical=True, name="Liquefier outlet"))
     liq_parts.append(_dewar(store_frac, max(s["store_total"], 0.0), store_frac >= 0.99))

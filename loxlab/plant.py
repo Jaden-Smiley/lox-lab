@@ -72,6 +72,17 @@ NAMES = [
 ]
 IDX = {n: i for i, n in enumerate(NAMES)}
 EPS = 1e-6  # kg, "empty" threshold
+BAND = 0.005  # fraction of a tank's capacity over which full/empty rules taper in
+
+
+def _room(m, cap):
+    """1 well below capacity, falling linearly to 0 at capacity (and above)."""
+    return min(1.0, max(0.0, (cap - m) / (BAND * cap)))
+
+
+def _stock(m, cap):
+    """0 when empty, rising linearly to 1 once the tank holds BAND of its capacity."""
+    return min(1.0, max(0.0, m / (BAND * cap)))
 
 
 def _fractions(mO2, mN2, fallback):
@@ -149,56 +160,67 @@ class Plant:
 
     # -- transient part: tank ODEs ------------------------------------------
     def rates(self, t, y):
-        """Return dy/dt plus a dict of instantaneous flows (for display)."""
+        """Return dy/dt plus a dict of instantaneous flows (for display).
+
+        Tank limits taper in over the last BAND of a tank's capacity instead of
+        switching at one exact mass. A hard switch lets the level hover a
+        rounding error either side of the limit, which stalls the ODE solver.
+        Near empty, liquid leaving a tank is a blend of what is in it and what
+        is passing straight through, so a few grams of inventory can't carry a
+        composition that changes in milliseconds (which would also stall it).
+        """
         c, cfg = self.controls, self.cfg
         d = np.zeros_like(y)
         prod_tot = self.prod["O2"] + self.prod["N2"]
         prod_w = (_fractions(self.prod["O2"], self.prod["N2"], {"O2": 1.0, "N2": 0.0}))
 
-        # ---- LOX storage tank ----
+        # ---- LOX storage tank: what leaves it ----
         sO2, sN2 = y[IDX["store_O2"]], y[IDX["store_N2"]]
         m_s = sO2 + sN2
-        w_s = _fractions(sO2, sN2, prod_w)
+        g_s = _stock(m_s, cfg.storage_capacity)
+        w_tank = _fractions(sO2, sN2, prod_w)
+        w_s = {k: g_s * w_tank[k] + (1.0 - g_s) * prod_w[k] for k in ("O2", "N2")}
         hfg_s = _hfg_mix(w_s)
-        has_liquid_s = m_s > EPS or prod_tot > 0
-        Q_s = cfg.storage_heat_leak if has_liquid_s else 0.0
-        boil_s = Q_s / hfg_s
+        boil_s_nom = cfg.storage_heat_leak / hfg_s
         p_req = c.lox_pump_mdot if c.lox_pump_on else 0.0
-        if m_s <= EPS:                       # empty: can only pass through
-            boil_s = min(boil_s, prod_tot)
-            Q_s = boil_s * hfg_s
-            p_req = min(p_req, max(prod_tot - boil_s, 0.0))
 
         # ---- rocket LOX tank ----
         rO2, rN2 = y[IDX["rkt_O2"]], y[IDX["rkt_N2"]]
         m_r = rO2 + rN2
-        w_r = _fractions(rO2, rN2, w_s)
+        g_r = _stock(m_r, cfg.rocket_lox_capacity)
+        w_rtank = _fractions(rO2, rN2, w_s)
+        w_r = {k: g_r * w_rtank[k] + (1.0 - g_r) * w_s[k] for k in ("O2", "N2")}
         hfg_r = _hfg_mix(w_r)
         rho_lox = dv.liquid_mixture_density(w_s)
         # pump work flashes liquid in the vented tank: flash = W / hfg
         k_flash = cfg.pump_delta_P / (rho_lox * cfg.eta_pump * hfg_r)
-        Q_r = cfg.rocket_heat_leak if (m_r > EPS or p_req > 0) else 0.0
-        boil_r = Q_r / hfg_r
-        p = p_req
-        if m_r >= cfg.rocket_lox_capacity and p > 0:   # full: top off only
-            p = min(p, boil_r / (1.0 - k_flash))
-        if m_r <= EPS and p == 0:
-            Q_r, boil_r = 0.0, 0.0
+        boil_r_nom = cfg.rocket_heat_leak / hfg_r
+        top_off = boil_r_nom / (1.0 - k_flash)           # pump rate that just replaces losses
+        if p_req > top_off:                               # rocket nearly full: ease down to top-off
+            p_req = top_off + (p_req - top_off) * _room(m_r, cfg.rocket_lox_capacity)
+
+        # storage nearly empty: outflow eases down to what is arriving
+        want = boil_s_nom + p_req
+        lo = min(want, prod_tot)
+        out_s = lo + (want - lo) * g_s
+        f_s = out_s / want if want > 0 else 0.0
+        boil_s, p = boil_s_nom * f_s, p_req * f_s
+        Q_s = boil_s * hfg_s
+
         W_pump_lox = dv.pump(p, rho_lox, cfg.pump_delta_P, cfg.eta_pump)["W_in"]
         flash = W_pump_lox / hfg_r
-        if m_r <= EPS:                       # empty: can't boil more than arrives
-            boil_r = min(boil_r, max(p - flash, 0.0))
-            Q_r = boil_r * hfg_r
+        lo = min(boil_r_nom, max(p - flash, 0.0))         # rocket nearly empty: can't boil more than arrives
+        boil_r = lo + (boil_r_nom - lo) * g_r
+        Q_r = boil_r * hfg_r
 
-        # ---- storage full: plant throttles down to match outflow ----
+        # ---- storage nearly full: plant throttles down to match outflow ----
         scale = 1.0
-        if m_s >= cfg.storage_capacity and prod_tot > 0:
-            scale = min(1.0, (boil_s + p) / prod_tot)
+        if prod_tot > 0:
+            balanced = min(prod_tot, boil_s + p)
+            scale = (balanced + (prod_tot - balanced) * _room(m_s, cfg.storage_capacity)) / prod_tot
 
         # ---- RP-1 ----
-        q = c.rp1_pump_mdot if c.rp1_pump_on else 0.0
-        if y[IDX["rkt_RP1"]] >= cfg.rocket_rp1_capacity:
-            q = 0.0
+        q = (c.rp1_pump_mdot if c.rp1_pump_on else 0.0) * _room(y[IDX["rkt_RP1"]], cfg.rocket_rp1_capacity)
         W_pump_rp1 = dv.pump(q, pr.RP1_RHO, cfg.pump_delta_P, cfg.eta_pump)["W_in"]
 
         # ---- assemble derivatives ----

@@ -93,34 +93,34 @@
       },
       {
         "lead_min": 20,
-        "rocket_lox_at_T0": 20000.004707064214,
-        "boiled_total_kg": 351.31915253348217,
-        "storage_left": 1648.6761404021815,
+        "rocket_lox_at_T0": 19999.999999999996,
+        "boiled_total_kg": 351.3191442049342,
+        "storage_left": 1648.6808557949462,
         "filled": true
       },
       {
         "lead_min": 30,
-        "rocket_lox_at_T0": 20000.0035495953,
-        "boiled_total_kg": 492.38678435080266,
-        "storage_left": 1507.609666053816,
+        "rocket_lox_at_T0": 20000.0,
+        "boiled_total_kg": 492.38677807024766,
+        "storage_left": 1507.6132219296628,
         "filled": true
       },
       {
         "lead_min": 45,
-        "rocket_lox_at_T0": 20000.000261081786,
-        "boiled_total_kg": 703.9882293301696,
-        "storage_left": 1296.011509587994,
+        "rocket_lox_at_T0": 20000.0,
+        "boiled_total_kg": 703.9882288682194,
+        "storage_left": 1296.0117711317412,
         "filled": true
       },
       {
         "lead_min": 60,
-        "rocket_lox_at_T0": 20000.002629528386,
-        "boiled_total_kg": 915.5896843188019,
-        "storage_left": 1084.407686152815,
+        "rocket_lox_at_T0": 20000.0,
+        "boiled_total_kg": 915.5896796661887,
+        "storage_left": 1084.4103203338295,
         "filled": true
       }
     ],
-    "boiloff_per_extra_min_kg": 14.106763294632993,
+    "boiloff_per_extra_min_kg": 14.10676338653136,
     "rocket_boiloff_kgps": 0.2346316283435007,
     "hold_without_topoff_min": 14.206666666666667,
     "storage_insulation": [
@@ -147,7 +147,7 @@
     ]
   },
   "validation": {
-    "max_mass_err": 1.7126200514087432e-14,
+    "max_mass_err": 1.7521420525950997e-14,
     "max_energy_err": 9.943388834330438e-15,
     "rtol": [
       0.001,
@@ -159,13 +159,13 @@
       1e-09
     ],
     "conv_err": [
-      0.0009139014838465401,
-      0.0006543681173106983,
-      1.8952847334273083e-05,
-      3.960642995072004e-06,
-      1.5748457723281602e-08,
-      9.461914007043509e-08,
-      2.613284448420433e-08
+      0.0009139022765219124,
+      4.839451997031574e-06,
+      1.2384839737933362e-07,
+      1.6650959030812373e-06,
+      2.2904345314600503e-09,
+      5.86789428780321e-10,
+      1.4104989531915634e-11
     ],
     "liquefier": {
       "O2": {
