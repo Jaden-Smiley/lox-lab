@@ -133,11 +133,38 @@ def test_missions_02_and_03_are_winnable():
 
 def test_new_player_guidance():
     at = fresh()
-    assert any("HOW LOX LAB WORKS" in e.label for e in at.expander)
+    # The welcome pop-up stays until it is closed, and can be reopened
+    assert any("Pick a mission" in m.value for m in at.markdown)
+    button(at, "Got it, let's go").click().run()
+    assert at.session_state.welcomed
+    assert not any("Pick a mission" in m.value for m in at.markdown)
+    button(at, "❓ How to play").click().run()
+    assert any("Pick a mission" in m.value for m in at.markdown)
+    button(at, "Got it, let's go").click().run()
+    assert any("HOW THE PLANT WORKS" in e.label for e in at.expander)
+
+    # Mission 01 walk-through: plant on, air flow, pressure ratio, clock, time warp
     assert any("Turn the plant on" in i.value for i in at.info)
     button(at, "⚡ Turn the plant on").click().run()
     assert at.session_state.plant.controls.plant_on
+    assert any("Air mass flow" in i.value for i in at.info)
+    at.slider(key="ctl_air_mdot").set_value(8.0).run()
+    assert any("Pressure ratio" in i.value for i in at.info)
+    at.slider(key="ctl_pressure_ratio").set_value(8.0).run()
     assert any("Start the clock" in i.value for i in at.info)
+    assert any("press **▶ RUN**" in i.value for i in at.info)       # also shown by the controls
+    tick(at)
+    assert any("Time warp" in i.value for i in at.info)
+    at.select_slider[0].set_value("15 min").run()
+    assert not at.exception, at.exception
+    assert any("collecting in storage" in i.value for i in at.info)
+
+
+def test_tutorial_can_be_skipped():
+    at = fresh()
+    button(at, "⚡ Turn the plant on").click().run()
+    assert any("Air mass flow" in i.value for i in at.info)
+    button(at, "Skip tips").click().run()
     tick(at)
     assert any("collecting in storage" in i.value for i in at.info)
 

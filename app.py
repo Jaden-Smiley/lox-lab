@@ -49,6 +49,9 @@ st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap');
 .stApp { background:#070b12; }
+@keyframes tutpulse { 50% { outline-color: rgba(56,189,248,.25); } }
+a.tutjump { color:#38bdf8; text-decoration:none; font-weight:600; }
+#plant-controls { scroll-margin-top: 4.5rem; }
 h1,h2,h3,h4, .mono, [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
   font-family:'JetBrains Mono', ui-monospace, monospace !important; letter-spacing:.03em; }
 [data-testid="stMetricValue"] { font-size:1.5rem; color:#e2e8f0; }
@@ -126,7 +129,7 @@ def _saved_games():
 
 
 SAVE_KEYS = ("plant", "result", "scrub", "trip", "mode", "mission",
-             "mode_radio", "mission_pick", "warp_speed")
+             "mode_radio", "mission_pick", "warp_speed", "welcomed", "tut")
 
 
 def save_game():
@@ -231,6 +234,34 @@ with st.sidebar:
     if mode != "Comparison Mode":
         st.markdown("---")
         sim_clock()
+    st.markdown("---")
+    if st.button("❓ How to play", width="stretch"):
+        st.session_state.welcomed = False
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Welcome pop-up: the bare basics, shown until the player closes it
+# ---------------------------------------------------------------------------
+@st.dialog("🚀 Welcome to LOX Lab", width="medium", dismissible=False)
+def welcome():
+    st.markdown("""
+You run the plant that makes **liquid oxygen (LOX)** for a Falcon 9. Air goes in on the left of the
+drawing, and LOX comes out on the right and goes into the rocket.
+
+1. **Pick a mission** in the sidebar on the left. Start with *01 · First Light*.
+2. **Turn the plant on**, then press **▶ RUN** to start the clock.
+3. **Move the sliders** under **PLANT CONTROLS** (scroll down, below the drawing) and watch the drawing and readouts change.
+4. Stuck? The **NEXT STEP** box always says what to do next.
+""")
+    st.caption("Open this again any time with ❓ How to play in the sidebar.")
+    if st.button("Got it, let's go", type="primary", width="stretch"):
+        st.session_state.welcomed = True
+        st.rerun()
+
+
+if not st.session_state.get("welcomed"):
+    welcome()
 
 # ---------------------------------------------------------------------------
 # Comparison mode
@@ -385,6 +416,57 @@ def check_mission(plant):
 RUNNING = bool(st.session_state.running and st.session_state.result is None)
 
 
+# Mission 01 walk-through. With the plant on and the clock still stopped, point the player
+# at the air flow and pressure ratio sliders (the drawing and readouts update as they
+# drag), then the clock, then the time warp.
+TUTORIAL = [
+    ("flow", "ctl_air_mdot", True,
+     lambda p: p.controls.air_mdot > 5.0,
+     "**Make more LOX.** Scroll down to **PLANT CONTROLS** (below the drawing) and raise "
+     "**Air mass flow** to about 8 kg/s. The drawing and the Power readout change as you drag."),
+    ("pressure", "ctl_pressure_ratio", True,
+     lambda p: abs(p.controls.pressure_ratio - 6.0) > 0.05,
+     "**Now try Pressure ratio**, just below it. Higher pressure makes purer oxygen, but the "
+     "compressor works harder and its stages run hotter. Watch their temperatures on the drawing: "
+     "above 450 K the compressor trips."),
+    ("warp", "warp_speed", False,
+     lambda p: st.session_state.warp_speed != "5 min",
+     "**Speed up time.** In the sidebar on the left, drag **Time warp** to *15 min*. "
+     "Each tick of the clock then covers 15 minutes of plant time."),
+]
+
+
+def tutorial_step(plant):
+    """(tip, widget key to outline, tip is about a plant control) for Mission 01, or None."""
+    if (mission is None or mission.key != "first_light" or not plant.controls.plant_on
+            or st.session_state.result is not None):
+        return None
+    done = st.session_state.setdefault("tut", [])
+    if "skip" in done:
+        return None
+    for name, key, jump, is_done, text in TUTORIAL:
+        if name in done:
+            continue
+        if is_done(plant):
+            done.append(name)
+            continue
+        if name == "warp" and plant.t == 0:
+            return None            # start the clock first (the usual NEXT STEP hint)
+        return text, key, jump
+    return None
+    done = st.session_state.setdefault("tut", [])
+    if "skip" in done:
+        return None
+    for name, key, jump, is_done, text in TUTORIAL:
+        if name in done:
+            continue
+        if is_done(plant):
+            done.append(name)
+            continue
+        return text, key, jump
+    return None
+
+
 @st.fragment(run_every=1.0 if RUNNING else None)
 def dashboard():
     plant = st.session_state.plant
@@ -419,7 +501,7 @@ def dashboard():
     # ---------------------------------------------------------------------------
     # Orientation for new players: how it works, the mission, and the next step
     # ---------------------------------------------------------------------------
-    with st.expander("👋 NEW HERE? HOW LOX LAB WORKS", expanded=(plant.t == 0 and not finished)):
+    with st.expander("📖 HOW THE PLANT WORKS", expanded=False):
         st.markdown("""
 **You run the liquid-oxygen plant at a Falcon 9 launch pad.** The rocket burns LOX (liquid oxygen) with RP-1 (kerosene). Kerosene arrives by truck, but LOX has to be made from air. Make it, store it and load it using as little work as you can.
 
@@ -457,10 +539,28 @@ Follow the diagram left to right. The circled numbers are state points, listed i
             res = st.session_state.result
             if not finished:
                 hint = game.next_step(mission.key if mission else None, plant, st.session_state.running)
+                tip = tutorial_step(plant)
                 st.markdown('<div class="panel-title" style="color:#38bdf8">▶ NEXT STEP</div>', unsafe_allow_html=True)
-                st.info(hint)
+                if tip:
+                    text, key, jump = tip
+                    st.info(text)
+                    # Outline the control the tip is about, so it's easy to find
+                    st.markdown(f"<style>.st-key-{key} {{ outline: 2px solid #38bdf8; outline-offset: 6px; "
+                                "border-radius: 6px; animation: tutpulse 1.6s ease-in-out infinite; }</style>",
+                                unsafe_allow_html=True)
+                    tc1, tc2 = st.columns([1.4, 1], vertical_alignment="center")
+                    if jump:
+                        tc1.markdown('<a class="tutjump" href="#plant-controls" target="_self">⬇ Jump to the controls</a>',
+                                     unsafe_allow_html=True)
+                    if (tc2 if jump else tc1).button("Skip tips", key="tut_skip"):
+                        st.session_state.tut = ["skip"]
+                        st.rerun()
+                else:
+                    st.info(hint)
                 slot = st.empty()   # fixed slot so a stale button never lingers during auto-run
-                if not plant.controls.plant_on and state["store_total"] < 1 and state["rkt_lox_total"] < 1:
+                if tip:
+                    slot.empty()        # one thing at a time while a tip is showing
+                elif not plant.controls.plant_on and state["store_total"] < 1 and state["rkt_lox_total"] < 1:
                     slot.button("⚡ Turn the plant on", width="stretch", on_click=turn_plant_on)
                 elif not st.session_state.running and plant.t == 0:
                     if slot.button("▶ Start the clock", width="stretch"):
@@ -536,7 +636,13 @@ Follow the diagram left to right. The circled numbers are state points, listed i
 
     with left:
         c = plant.controls
-        st.markdown('<div class="panel-title">PLANT CONTROLS</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-title" id="plant-controls">PLANT CONTROLS</div>', unsafe_allow_html=True)
+        tip = tutorial_step(plant)
+        if tip and tip[2]:
+            st.info(tip[0])
+        elif (mission and mission.key == "first_light" and c.plant_on and plant.t == 0
+              and not st.session_state.running and "skip" not in st.session_state.get("tut", [])):
+            st.info("**Next:** press **▶ RUN** in the sidebar to start the clock.")
         # Every control is a keyed widget with an on_change callback, so a change is
         # applied before the next redraw. No full-page reload, so a slider keeps
         # focus and never snaps back while you drag it.

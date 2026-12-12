@@ -136,14 +136,14 @@ def test_trip_mid_run_then_recover():
 def test_reset_and_switch_mission_while_running():
     at = fresh()
     button(at, "⚡ Turn the plant on").click().run()
-    button(at, "▶ Start the clock").click().run()
+    button(at, "▶ RUN").click().run()
     at.run()
     assert at.session_state.plant.t > 0
     button(at, "⟲ RESET").click().run()
     ok(at)
     assert at.session_state.plant.t == 0 and not at.session_state.running
     button(at, "⚡ Turn the plant on").click().run()
-    button(at, "▶ Start the clock").click().run()
+    button(at, "▶ RUN").click().run()
     at.selectbox[0].set_value("04 · LAUNCH WINDOW").run()
     ok(at)
     assert at.session_state.plant.t == 0 and not at.session_state.running

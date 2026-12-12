@@ -113,6 +113,10 @@ async def new_page(b, errors, w=1440, h=900):
     pg.on("console", on_console)
     await pg.goto(URL)
     await wait_app(pg)
+    got_it = pg.get_by_role("button", name="Got it, let's go")   # close the welcome pop-up
+    if await got_it.count():
+        await got_it.click()
+        await pg.wait_for_timeout(1200)
     return pg
 
 
@@ -144,7 +148,7 @@ async def s2_switch_while_running(b):
     errors = []
     pg = await new_page(b, errors)
     await click(pg, "⚡ Turn the plant on")
-    await click(pg, "▶ Start the clock", 2000)
+    await click(pg, "▶ RUN", 2000)
     await pick(pg, "MISSION", "03 · LEAN MACHINE")
     await radio(pg, "Free Play")
     await switch(pg, "Plant")
@@ -170,7 +174,7 @@ async def s3_mission4_wrong_then_right(b):
     await click(pg, "⚡ Turn the plant on")
     await switch(pg, "Kerosene pump")
     await slider_key(pg, "Time warp (sim time per tick)", "ArrowRight", 2, 600)     # 30 min ticks
-    await click(pg, "▶ Start the clock", 1000)
+    await click(pg, "▶ RUN", 1000)
     t0 = time.time()
     while time.time() - t0 < 90:
         st_t = await pg.locator('[data-testid="stMetricValue"]').first.inner_text()
@@ -233,7 +237,7 @@ async def s6_reload_mid_run(b):
     errors = []
     pg = await new_page(b, errors)
     await click(pg, "⚡ Turn the plant on")
-    await click(pg, "▶ Start the clock", 3500)
+    await click(pg, "▶ RUN", 3500)
     url_before = pg.url
     c_before = await clock(pg)
     await pg.reload()
@@ -278,7 +282,7 @@ async def s8_small_screen(b):
     for w, h in ((1280, 720), (1024, 700)):
         pg = await new_page(b, errors, w, h)
         await click(pg, "⚡ Turn the plant on")
-        await click(pg, "▶ Start the clock", 3000)
+        await click(pg, "▶ RUN", 3000)
         await health(pg, f"8 laptop {w}x{h}", errors, expect_running=True)
         await pg.close()
 
